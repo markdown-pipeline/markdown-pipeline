@@ -287,11 +287,18 @@ def _run_locked(brain: Brain, bound: Brain, pipeline: Pipeline, trigger: str, ap
                 item.error, item.reason = True, str(exc)
                 continue
             ps.files.pop(item.target, None)
+        elif item.action == "hold" and item.target in ps.files:
+            rec = ps.files[item.target]          # MD-260: the first date is kept while the hold lasts; the copy itself is not touched
+            rec.frozen_since = rec.frozen_since or now_iso()[:10]
+            rec.frozen_reason = item.reason
         elif item.action == "unchanged" and item.finalize_pending:
             rec = ps.files[item.target]
             rec.written_hash, rec.pending_hash = rec.pending_hash, None
         elif item.action == "unchanged" and item.source_version and item.target in ps.files:
             ps.files[item.target].source_version = item.source_version      # a new version whose rendering did not change
+    for item in items:
+        if item.action == "unchanged" and item.target in ps.files:      # MD-260: no longer held, so the hold marks go
+            ps.files[item.target].frozen_since = ps.files[item.target].frozen_reason = None
     for target in plan.forgotten:
         ps.files.pop(target, None)
     state.save()

@@ -138,7 +138,7 @@ class JiraApi:
         if self.public and status in (401, 403):
             raise SourceError(self._public_refused(), "auth")
         if status == 401:
-            raise SourceError("Jira rejected the email or API token (wrong, expired or revoked). Create a new API token and update the variable or keychain entry.", "auth")
+            raise SourceError("Jira rejected the email or API token (wrong, expired or revoked).", "auth")      # MD-177: the cause only; each screen adds the one next step that fits
         if status == 403:
             raise SourceError("Jira says this account is not allowed to read that. Check the account's permission for the project.", "permission")
         if status == 404:

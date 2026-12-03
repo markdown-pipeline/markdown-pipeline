@@ -192,7 +192,7 @@ def test_the_guard_prediction_points_to_needs_you(page, brain, add_pipeline, mak
         open_app(page, ui)
         open_view(page, "big")
         banner = page.locator('#view-plan [data-banner="guard"]')
-        expect(banner).to_contain_text("It will stop at the guard")
+        expect(banner).to_contain_text("It will wait for your OK")
         expect(banner).to_contain_text("Needs you")
 
 
@@ -226,7 +226,7 @@ def test_a_jira_source_shows_connected_after_the_dry_run(page, brain, add_pipeli
             monkeypatch.setenv("JIRA_TOKEN", "ATATT-WRONG")
             page.get_by_role("button", name="Refresh").click()
             expect(page.locator('[data-source="jira"]')).to_contain_text("rejected")
-            expect(page.locator('#view-plan [data-problem="source"]')).to_contain_text("Jira rejected the token")
+            expect(page.locator('#view-plan [data-problem="source"]')).to_contain_text("Jira rejected your API token")
             assert "ATATT-WRONG" not in page.content()
     finally:
         jira_api.set_transport(None)

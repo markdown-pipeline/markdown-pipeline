@@ -39,6 +39,7 @@ def _target_state(brain: Brain, pipeline) -> tuple[dict, State]:
 
 
 VAULT_WAITING = ("vault-locked", "vault-unsafe")        # the person's to fix: unlock an old passphrase vault once / chmod the secrets file (MD-163)
+TARGET_WAITING = ("app-not-installed",)               # MD-158: the person installs the App on the repository; nothing was written
 NEEDS_YOU_CATEGORIES = ("source-missing", *VAULT_WAITING)      # MD-155: a locked vault is the person's to unlock, like a missing folder
 
 
@@ -56,7 +57,7 @@ def only_missing_sources(run: dict | None) -> bool:
     """MD-136 AC3: the run failed ONLY because source folders are gone. Nothing was deleted and the person only has to say where the folder went,
     so the screens say "needs you" (amber) instead of "error" (red). Any other failure next to it keeps the error."""
     errors = (run or {}).get("errors") or []
-    if bool(run) and run.get("result") == "error" and not errors and run.get("category") in VAULT_WAITING:
+    if bool(run) and run.get("result") == "error" and not errors and run.get("category") in (*VAULT_WAITING, *TARGET_WAITING):
         return True                # MD-155: a locked vault stopped the run before any source (nothing was changed; the person only has to unlock)
     return bool(run) and run.get("result") == "error" and bool(errors) and all(e.get("category") in NEEDS_YOU_CATEGORIES for e in errors)
 

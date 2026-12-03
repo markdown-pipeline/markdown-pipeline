@@ -34,5 +34,6 @@ def test_settings_asks_for_the_restart_after_the_window(page, brain, old_process
     with running_ui(brain) as ui:
         open_app(page, ui)
         open_settings(page)
-        expect(page.locator("#bg-outdated")).to_contain_text("To restart it, open a terminal and run: mdpipeline schedule background restart")
+        expect(page.locator("#bg-outdated")).to_contain_text("On, but still running the older version 0.1.17 (installed: 0.1.18).")
+        expect(page.get_by_role("button", name="Restart it")).to_be_visible()
         expect(page.locator("#bg-restarting")).to_have_count(0)

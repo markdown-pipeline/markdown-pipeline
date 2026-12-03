@@ -148,7 +148,7 @@ def test_the_no_output_folder_error_uses_the_agreed_term(tmp_path):
     with pytest.raises(BrainError) as exc:
         find_brain(tmp_path)
     text = str(exc.value)
-    assert "brain" not in text.lower() and "output folder" in text and "mdpipeline init" in text
+    assert "brain" not in text.lower() and "output folder" in text and "mdpipeline init" in text and "mdpipeline start" in text
 
 
 SPOKEN_FUNCTIONS = {"missing_pipeline_message"}       # build the sentence the person reads
@@ -171,11 +171,15 @@ def spoken_strings(path: Path):
                         yield part.lineno, part.value
 
 
+# MD-194: marketing's approved sentence for the command named `forget-brain` (MM-202, comment 12343, verbatim) says "brain": the command's own word.
+APPROVED_BRAIN_WORDS = (" is not a brain the app knows, so there is nothing to forget.",)
+
+
 def test_no_cli_message_says_brain():
     found = []
     for name in ("cli.py", "brain.py"):
         for number, text in spoken_strings(PKG / name):
-            if re.search(r"(?<![-\w])brains?\b|\bBrain\b", text) and not re.fullmatch(r"\W*--brain\W*", text):
+            if re.search(r"(?<![-\w])brains?\b|\bBrain\b", text) and not re.fullmatch(r"\W*--brain\W*", text) and text not in APPROVED_BRAIN_WORDS:
                 found.append(f"{name}:{number}: {text[:90]!r}")
     assert found == []
 

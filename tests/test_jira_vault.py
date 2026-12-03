@@ -219,7 +219,7 @@ def test_ui_legacy_reference_sources_keep_working_and_the_import_card_lists_them
     assert status == 200 and all(r["ok"] for r in res["results"]) and kinds() == ["jira-email", "jira-token"]
 
 
-def test_a_rejected_vault_token_tells_the_person_to_enter_a_new_one_in_edit(brain, fake, capsys, monkeypatch):
+def test_a_rejected_vault_token_tells_the_person_to_replace_the_token(brain, fake, capsys, monkeypatch):
     from mdpipeline.uiactivity import activity_view
 
     run(capsys, monkeypatch, "pipeline", "add", "p", *JIRA, "--jira-email", EMAIL, "--jira-stdin", brain=brain, stdin=TOKEN + "\n")
@@ -228,4 +228,4 @@ def test_a_rejected_vault_token_tells_the_person_to_enter_a_new_one_in_edit(brai
     assert sync_pipeline(brain, "p", trigger="ui").result == "error"
     [card] = [c for c in activity_view(brain)["needs_you"] if c["kind"] == "error"]
     step = card["connectors"][0]["next_step"]
-    assert "new API token in Edit" in step and "vault:" not in step
+    assert "press Replace token and paste it" in step and "vault:" not in step   # MD-254 (MM-203)

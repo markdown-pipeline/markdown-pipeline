@@ -190,6 +190,8 @@ class Handler(BaseHTTPRequestHandler):
 
             usage_hooks.linger_notice_hidden("home")
             return uiapi.background_view(brain)
+        if method == "POST" and path == "/api/background/restart":
+            return uiapi.restart_background_view(brain)
         if method == "POST" and path == "/api/background":
             try:
                 return uiapi.set_background_view(self._body().get("enabled"), brain)
@@ -269,7 +271,7 @@ class Handler(BaseHTTPRequestHandler):
             from . import firstrun
 
             if method == "GET":
-                return {"progress": firstrun.read_progress(), "defaults": {"jql": firstrun.DEFAULT_JQL, "token_page": firstrun.JIRA_TOKEN_PAGE},
+                return {"progress": firstrun.read_progress(), "defaults": {"jql": firstrun.default_jql(), "token_page": firstrun.JIRA_TOKEN_PAGE},
                         "vault": vault_readiness()}
             if method == "POST":
                 firstrun.save_progress(self._body())

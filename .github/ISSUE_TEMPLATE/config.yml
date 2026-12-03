@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Install help
+    url: https://github.com/markdown-pipeline/markdown-pipeline/blob/main/docs/troubleshooting-install.md
+    about: Steps for when the install or the mdpipeline command does not work.
+  - name: Jira token help
+    url: https://github.com/markdown-pipeline/markdown-pipeline/blob/main/docs/troubleshooting-jira-token.md
+    about: Create a Jira API token, and what to do if its test fails.
+  - name: Agent connection help
+    url: https://github.com/markdown-pipeline/markdown-pipeline/blob/main/docs/troubleshooting-agent.md
+    about: Connect Claude Code or Codex, by hand if needed, and fix common problems.

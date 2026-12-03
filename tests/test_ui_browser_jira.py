@@ -70,7 +70,7 @@ def test_needs_you_shows_the_source_category_and_the_next_step_for_a_rejected_to
     with running_ui(brain) as ui:
         open_app(page, ui, "activity")
         card = page.locator(".ecard:not([data-card=\"import\"])")
-        expect(card).to_contain_text("Jira rejected the token")
+        expect(card).to_contain_text("Jira rejected your API token")
         expect(card).to_contain_text("create a new API token")
         expect(card).to_contain_text("JIRA_TOKEN")
         expect(card).to_contain_text("Nothing it owns was deleted")

@@ -127,8 +127,10 @@ def _clone_card(target: dict, pipeline: str = "") -> dict:
             "next_step": CLONE_NEXT_STEP, "ts": clone.get("ts", "")}
 
 
+JIRA_TOKEN_PAGE = "https://id.atlassian.com/manage-profile/security/api-tokens"
+JIRA_VAULT_FIX = "To fix it, create a new token on your Atlassian API tokens page, then press Replace token and paste it."
 JIRA_NEXT_STEPS = {
-    "auth": "Token rejected: create a new API token at id.atlassian.com (Security, API tokens) and update the variable or keychain entry {ref}, then Sync now.",
+    "auth": "Token rejected: create a new API token at id.atlassian.com (Security, API tokens) and update the variable or keychain entry {ref}, then Sync now.",   # env:/keychain setups (wording kept, MM-203)
     "permission": "The account may not read these issues: check its permission for the project in Jira, then Sync now.",
     "rate-limited": "Jira's request limit was reached. Nothing was changed; wait a while, then Sync now.",
     "network": "Jira could not be reached. Nothing was changed; check the network and try again.",
@@ -143,12 +145,15 @@ def _connector_error(source, e: dict) -> dict:
     ref = source.options.get("token_ref", "the token reference")
     step = JIRA_NEXT_STEPS.get(category, "Nothing was changed. Use Test connection in Edit to see what is wrong, then Sync now.")
     if category == "auth" and ref.startswith("vault:"):
-        step = "Token rejected: create a new API token at id.atlassian.com (Security, API tokens), enter it as the new API token in Edit, then Sync now."
+        step = JIRA_VAULT_FIX       # MD-254 (MM-203): one fix sentence; the buttons are Replace token and Sync now
     step = step.replace("{ref}", ref)
-    titles = {"auth": "Jira rejected the token", "permission": "No permission in Jira", "rate-limited": "Jira rate limit reached",
+    link = None
+    if category == "auth":
+        link = {"text": "Atlassian API tokens page" if ref.startswith("vault:") else "id.atlassian.com (Security, API tokens)", "url": JIRA_TOKEN_PAGE}
+    titles = {"auth": "Jira rejected your API token", "permission": "No permission in Jira", "rate-limited": "Jira rate limit reached",
               "network": "Jira could not be reached", "site-not-found": "Jira site not found", "bad-query": "Jira refused the JQL"}
     return {"label": source.label, "type": source.type, "site": source.options.get("site", source.path), "category": category,
-            "error": e["error"], "next_step": step, "kind_title": titles.get(category, "Jira source failed")}
+            "error": e["error"], "next_step": step, "kind_title": titles.get(category, "Jira source failed"), "link": link}
 
 
 def _guard_card(brain: Brain, s: dict, runs: list[dict]) -> dict:

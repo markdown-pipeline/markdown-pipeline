@@ -232,6 +232,8 @@ class FakeJira:
             return [], str(exc) if str(exc).startswith("Date value") else f"Error in the JQL Query: {exc}"
 
     def _clause(self, record: dict, clause: str) -> bool:
+        if re.fullmatch(r"\([^()]*\)", clause.strip()):          # MD-262: real Jira takes a grouped clause, "(project = MD) AND ..."
+            clause = clause.strip()[1:-1].strip()
         m = re.fullmatch(r'(\w+)\s+(=|!=|>=|not\s+in|in)\s+(.+)', clause, flags=re.I)
         if not m:
             raise ValueError(f"The query is not valid near '{clause}'.")
@@ -249,7 +251,7 @@ class FakeJira:
         if any(not v or re.search(r"[=!<>]", v) for v in values):
             raise ValueError(f"The query is not valid near '{clause}'.")
         actual = {"project": [record["project"]], "key": record["keys"][-1:], "status": [record["status"]],
-                  "statuscategory": [record["status_category"]], "issuetype": [record["issuetype"]], "labels": record["labels"]}.get(field)
+                  "statuscategory": [record["status_category"]], "issuetype": [record["issuetype"]], "priority": [record["priority"]], "labels": record["labels"]}.get(field)
         if actual is None:
             raise ValueError(f"Field '{field}' does not exist or you do not have permission to view it.")
         hit = any(a.lower() == v.lower() for a in actual for v in values)

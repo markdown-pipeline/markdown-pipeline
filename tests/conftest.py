@@ -223,3 +223,15 @@ def pytest_terminal_summary(terminalreporter):
         terminalreporter.write_sep("-", "tests not run on Windows")
         for line in lines:
             terminalreporter.write_line(line)
+
+
+@pytest.fixture(autouse=True)
+def _browser_tests_share_the_fake_jira_clock(request, monkeypatch):
+    """MD-253: the first run pins its Jira window to a date. The fake Jira's clock starts on 2026-10-01, so a browser test
+    (a real UI against a fake site) counts "today" from there too; otherwise its fresh issues would look older than the window."""
+    if "page" in request.fixturenames:
+        from datetime import date
+
+        from mdpipeline import firstrun
+
+        monkeypatch.setattr(firstrun, "today_utc", lambda: date(2026, 10, 1))

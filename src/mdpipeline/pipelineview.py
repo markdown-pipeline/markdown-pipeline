@@ -59,6 +59,13 @@ OFF_CHECK = {"ok": True, "exists": None, "md_files": 0, "message": "Off: not rea
 
 
 def _folder_source(s: Source) -> dict:
+    out = _folder_source_base(s)
+    if s.filters:                      # MD-261: only when set, so a pipeline without filters is shown exactly as before
+        out["filters"] = dict(s.filters)
+    return out
+
+
+def _folder_source_base(s: Source) -> dict:
     if not s.enabled:          # an Off source is not read, not even to count its files
         return {"type": "folder", "label": s.label, "path": s.path, "enabled": False, "check": dict(OFF_CHECK)}
     c = folder_check(s.path)

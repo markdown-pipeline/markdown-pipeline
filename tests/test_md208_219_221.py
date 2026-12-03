@@ -91,6 +91,12 @@ def nowhere(tmp_path, monkeypatch):
     return d
 
 
+def _two_versions(monkeypatch):
+    """MD-209: `update` reads the installed version before and after; different versions mean it really updated."""
+    answers = iter(["9.9.8", "9.9.9"])
+    monkeypatch.setattr(cli, "_installed_version", lambda: next(answers))
+
+
 def test_background_restart_needs_no_brain(nowhere, app_data, monkeypatch, capsys):
     monkeypatch.setattr(background, "restart", lambda: "off")
     assert main(["schedule", "background", "restart"]) == 0
@@ -99,7 +105,8 @@ def test_background_restart_needs_no_brain(nowhere, app_data, monkeypatch, capsy
 
 def test_update_outside_a_brain_prints_no_error_and_exits_zero(nowhere, app_data, monkeypatch, capsys):
     monkeypatch.setattr(lifecycle, "run_command", lambda command: 0)
-    monkeypatch.setattr(cli, "_updated_line", lambda: "Updated to version 9.9.9.")
+    _two_versions(monkeypatch)
+    monkeypatch.setattr(cli, "_updated_line", lambda version=None: "Updated to version 9.9.9.")
     monkeypatch.setattr(background, "restart", lambda: "off")
     real_run = subprocess.run
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: real_run(cmd, **kw) if cmd[:3] == [sys.executable, "-m", "mdpipeline"] else subprocess.CompletedProcess(cmd, 0))
@@ -114,7 +121,8 @@ def test_update_prints_running_first_then_the_tools_output_then_the_final_line(n
         print("tool output", flush=False)
         return 0
     monkeypatch.setattr(lifecycle, "run_command", run)
-    monkeypatch.setattr(cli, "_updated_line", lambda: "Updated to version 9.9.9.")
+    _two_versions(monkeypatch)
+    monkeypatch.setattr(cli, "_updated_line", lambda version=None: "Updated to version 9.9.9.")
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
     main(["update"])
     out = capfd.readouterr().out
@@ -126,7 +134,8 @@ def test_update_flushes_before_the_command_runs(nowhere, app_data, monkeypatch):
     seen = []
     monkeypatch.setattr(sys.stdout, "flush", lambda: seen.append("flush"))
     monkeypatch.setattr(lifecycle, "run_command", lambda command: seen.append("run") or 0)
-    monkeypatch.setattr(cli, "_updated_line", lambda: "x")
+    _two_versions(monkeypatch)
+    monkeypatch.setattr(cli, "_updated_line", lambda version=None: "x")
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
     main(["update"])
     assert seen.index("flush") < seen.index("run")

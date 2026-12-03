@@ -16,7 +16,7 @@ from .jira_api import JiraApi, site_host
 from .jira_render import RENDER_VERSION, RenderError, render_issue
 from .sources import Source, SourceEntry, SourceError, SourceScan, register_source_type
 
-LIST_FIELDS = "summary,created,updated"
+LIST_FIELDS = "summary,created,updated,status,priority"      # MD-262: status and priority feed the content filters
 MAX_NAME = 120
 
 
@@ -32,6 +32,12 @@ def _epoch(value: str) -> float:
         return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%f%z").astimezone(timezone.utc).timestamp()
     except (ValueError, TypeError):
         return 0.0
+
+
+def _facts(fields: dict) -> dict:
+    status = fields.get("status") or {}
+    return {"status": status.get("name") or "", "status_category": (status.get("statusCategory") or {}).get("name") or "",
+            "priority": (fields.get("priority") or {}).get("name") or ""}
 
 
 def is_public(source: Source) -> bool:
@@ -108,7 +114,13 @@ class JiraSource:
                            identity=issue_id, created=_epoch(fields.get("created")) or None, version=f"{updated}|r{RENDER_VERSION}",
                            provenance={"site": site, "issue_id": issue_id, "issue_key": key, "issue_url": f"{site}/browse/{key}",
                                        "source_updated": updated},
-                           content=content)
+                           content=content, facts=_facts(fields))
+
+    def filtered_count(self) -> int:
+        """MD-262: "about N issues match": Jira's approximate count of the base JQL narrowed by the filters (one read-only call)."""
+        from .filters import jira_jql
+
+        return self.api.count(jira_jql(self.options["jql"], self.source.filters))
 
     def test_connection(self) -> dict:
         """The account the credentials belong to and how many issues the JQL matches. Read-only."""

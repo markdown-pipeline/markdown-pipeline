@@ -9,8 +9,8 @@ import re
 from dataclasses import dataclass, field
 
 from .credentials import CredentialError, parse_ref, resolve_token
-from .github_api import DEFAULT_API_URL, GitHubApi
-from .target import TargetError
+from .github_api import DEFAULT_API_URL, WHERE_TO_CHECK, GitHubApi
+from .target import AppNotInstalled, TargetError
 from .validation import Issue, ValidationResult
 
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
@@ -93,11 +93,18 @@ def test_connection(spec: GitHubSpec, api: GitHubApi | None = None) -> Connectio
 
         installation = installation_for(api, spec.repo)
         if installation is None:
-            raise TargetError(f"The GitHub App is not installed on {spec.repo} (or the name is wrong). Install it on this repository: "
-                              f"{install_url()} and then test again.")
-    repo = api.repo(spec.repo)
-    branch = spec.branch or repo.get("default_branch", "")
-    info = api.branch(spec.repo, branch)
+            raise AppNotInstalled("Most likely the Markdown Pipeline App isn't installed on this repo. "
+                                  f"Install it here: {install_url()}\nIf it is installed, {WHERE_TO_CHECK}.")
+    try:
+        repo = api.repo(spec.repo)
+        branch = spec.branch or repo.get("default_branch", "")
+        info = api.branch(spec.repo, branch)
+    except AppNotInstalled:
+        if installation is None:
+            raise
+        # the App's own repository list names this repository, so the name or the branch is what is wrong
+        found = f"branch '{spec.branch}' in {spec.repo}" if spec.branch else spec.repo
+        raise TargetError(f"GitHub can't find {found}. {WHERE_TO_CHECK[0].upper()}{WHERE_TO_CHECK[1:]}.") from None
     problems = []
     can_write = bool((repo.get("permissions") or {}).get("push"))
     if installation is not None and (installation.get("permissions") or {}).get("contents") != "write":

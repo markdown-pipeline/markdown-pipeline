@@ -15,10 +15,12 @@ import urllib.request
 from typing import Callable
 from urllib.parse import quote, urlencode, urlsplit
 
-from .target import (ConcurrentChange, TargetAuthError, TargetError, TargetProtected, TargetRateLimited,
+from .target import (AppNotInstalled, ConcurrentChange, TargetAuthError, TargetError, TargetProtected, TargetRateLimited,
                      TargetUnavailable)
 
 DEFAULT_API_URL = "https://api.github.com"
+WHERE_TO_CHECK = 'check the repository name and the branch in "Where the files go"'     # the editor's name for the setting (MD-160)
+INSTALL_URL = "https://github.com/apps/markdown-pipeline/installations/new"
 TIMEOUT_SECONDS = 30
 Transport = Callable[[str, str, dict, "bytes | None"], "tuple[int, dict, bytes]"]
 _override: Transport | None = None      # tests install a fake with set_transport()
@@ -150,6 +152,9 @@ class GitHubApi:
         if status == 403:
             return TargetAuthError(f"The token is not allowed to do this ({label}). It needs Contents read and write on this repository.")
         if status == 404:
+            if label.startswith(("repository ", "branch ", "the branches of ")):     # MD-158: invisible to the App, or a wrong name; GitHub answers the same
+                return AppNotInstalled(f"GitHub can't find {label}. Most likely the Markdown Pipeline App isn't installed on this repo. Install it here: {INSTALL_URL}\n"
+                                       f"If it is installed, {WHERE_TO_CHECK}.")
             return TargetError(f"Not found: {label}. Check the repository name, the branch and that the token can see the repository.")
         if status == 422 and method == "PATCH" and "/git/refs/" in path and "fast forward" in message.lower():
             return ConcurrentChange("The branch moved while syncing.")

@@ -12,23 +12,32 @@ import os
 from pathlib import Path
 
 from .brain import Brain
+from . import drivecheck
 from .config import load_config
 
 PAGE = 200
 MAX_NAME = 255
+MOUNT_ROOT = "/mnt"                     # where WSL mounts the Windows drives
+PROC_VERSION = "/proc/version"
 SHORTCUTS = (("home", "Home", ""), ("documents", "Documents", "Documents"), ("desktop", "Desktop", "Desktop"))
 
 
 def wsl_drives() -> list[str]:
     """Windows drives mounted under /mnt when running inside WSL (empty elsewhere)."""
     try:
-        with open("/proc/version", encoding="utf-8") as fh:
+        with open(PROC_VERSION, encoding="utf-8") as fh:
             if "microsoft" not in fh.read().lower():
                 return []
     except OSError:
         return []
+    def is_dir(path: str) -> bool:
+        try:
+            return drivecheck.bounded(path, os.path.isdir, path)
+        except drivecheck.DriveNotReady:         # MD-227: a drive with no disk is left out of the list, not waited on
+            return False
+
     try:
-        return sorted(f"/mnt/{d}" for d in os.listdir("/mnt") if len(d) == 1 and d.isalpha() and os.path.isdir(f"/mnt/{d}"))
+        return sorted(f"{MOUNT_ROOT}/{d}" for d in os.listdir(MOUNT_ROOT) if len(d) == 1 and d.isalpha() and is_dir(f"{MOUNT_ROOT}/{d}"))
     except OSError:
         return []
 
@@ -121,13 +130,24 @@ def shortcuts(brain: Brain | None) -> list[dict]:
 
 def list_dir(brain: Brain | None, path: str, *, show_hidden: bool = False, start: int = 0) -> dict:
     """One page of the folders inside ``path`` (see ``_resolve`` for what is shown when ``path`` can't be used)."""
-    shown, note = _resolve(path)
-    names: list[tuple[str, bool]] = []
     try:
+        shown, note = drivecheck.bounded(path, _resolve, path)
+    except drivecheck.DriveNotReady as exc:      # MD-227: the typed drive has no disk
+        shown, note = _home(), _note("not_ready", exc.message, "Showing your home folder. Choose a folder from the list.")
+    names: list[tuple[str, bool]] = []
+
+    def scan() -> list[tuple[str, bool]]:
+        found = []
         with os.scandir(shown) as it:
             for entry in it:
                 if (show_hidden or not entry.name.startswith(".")) and _is_dir(entry):
-                    names.append((entry.name, _readable(entry.path)))
+                    found.append((entry.name, _readable(entry.path)))
+        return found
+
+    try:
+        names = drivecheck.bounded(shown, scan)
+    except drivecheck.DriveNotReady as exc:
+        note = note or _note("not_ready", exc.message, "Choose another folder.")
     except OSError:
         note = note or _note("permission", "This computer doesn't let this app open that folder.", "Choose another folder.")
     names.sort(key=lambda n: (n[0].lower(), n[0]))

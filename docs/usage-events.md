@@ -272,7 +272,7 @@ Credential friction. Emitted from: ui, cli.
 | `source_type` | `folder` / `jira` / `other` |
 | `auth_mode` | `login` / `public` |
 | `auth_method` | `token` / `oauth` |
-| `error_class` | `auth` / `rate_limit` / `network` / `guard_blocked` / `target_write` / `validation` / `probe_rejected` / `script_missing` / `unknown` |
+| `error_class` | `auth` / `rate_limit` / `network` / `guard_blocked` / `target_write` / `validation` / `probe_rejected` / `script_missing` / `vault_locked` / `unknown` |
 
 Example payload as sent:
 
@@ -506,7 +506,7 @@ Friction hotspots; the page's own scripts: ui_area `page`, error_class `script_m
 | Property | Allowed values |
 |---|---|
 | `ui_area` | `home` / `editor` / `source` / `target` / `preview` / `activity` / `view` / `settings` / `onboarding` / `page` / `other` |
-| `error_class` | `auth` / `rate_limit` / `network` / `guard_blocked` / `target_write` / `validation` / `probe_rejected` / `script_missing` / `unknown` |
+| `error_class` | `auth` / `rate_limit` / `network` / `guard_blocked` / `target_write` / `validation` / `probe_rejected` / `script_missing` / `vault_locked` / `unknown` |
 | `script` | `browse` / `firstrun` / `other` |
 
 Example payload as sent:
@@ -752,7 +752,7 @@ Reliability as users see it. Emitted from: engine.
 
 | Property | Allowed values |
 |---|---|
-| `error_class` | `auth` / `rate_limit` / `network` / `guard_blocked` / `target_write` / `validation` / `probe_rejected` / `script_missing` / `unknown` |
+| `error_class` | `auth` / `rate_limit` / `network` / `guard_blocked` / `target_write` / `validation` / `probe_rejected` / `script_missing` / `vault_locked` / `unknown` |
 | `source_type` | `folder` / `jira` / `other` |
 | `auth_mode` | `login` / `public` |
 | `recipe_id` | `jira-ecosystem-frge` / `jira-hibernate-hhh` / `jira-sakaiproject-sak` / `none` |
@@ -1119,6 +1119,148 @@ Example payload as sent:
     "clause_count": 2,
     "pattern_count": 0,
     "uses_order_by": true,
+    "app_version": "1.2.3",
+    "deployment": "local",
+    "session_id": "9e1d4c7a2b6f4e8d8a3c5b7f1e2d4a6c",
+    "is_internal": false,
+    "$process_person_profile": false,
+    "$geoip_disable": true
+  }
+}
+```
+
+### `filter_added`
+
+MD-261, LQ-SF-1/2/3: do users narrow a source, with which kind of filter, and in first setup or later? Never a value, path, date or minute count. Emitted from: ui, cli. `n_filters_bucket` is how many filters the source has after the change, as a bucket. `preset_used` (MD-263, LQ-SF-2) is only sent by the app's editor: the filters started from a preset (yes) or from the pickers (no).
+
+| Property | Allowed values |
+|---|---|
+| `source_type` | `folder` / `jira` / `other` |
+| `auth_mode` | `login` / `public` |
+| `filter_type` | `settled` / `new_only` / `modified_after` / `status` / `status_category` / `priority` |
+| `mode` | `structured` / `advanced` |
+| `entry_point` | `first_setup` / `later` |
+| `n_filters_bucket` | `0` / `1-10` / `11-100` / `101-1000` / `1000+` |
+| `preset_used` | `true` / `false` |
+
+Example payload as sent:
+
+```json
+{
+  "event": "filter_added",
+  "distinct_id": "7f3c1a52-0d4e-4b8a-9c21-5e6f0a1b2c3d",
+  "uuid": "0b9c6f1e-2a47-4d35-8f10-6c7e9d2a4b58",
+  "timestamp": "2026-10-08T09:15:02Z",
+  "properties": {
+    "source_type": "folder",
+    "auth_mode": "login",
+    "filter_type": "settled",
+    "mode": "structured",
+    "entry_point": "later",
+    "n_filters_bucket": "1-10",
+    "preset_used": true,
+    "app_version": "1.2.3",
+    "deployment": "local",
+    "session_id": "9e1d4c7a2b6f4e8d8a3c5b7f1e2d4a6c",
+    "is_internal": false,
+    "$process_person_profile": false,
+    "$geoip_disable": true
+  }
+}
+```
+
+### `filter_removed`
+
+MD-261, LQ-SF-4: how soon and how often a filter is taken off again (the trust guardrail). Emitted from: ui, cli.
+
+| Property | Allowed values |
+|---|---|
+| `source_type` | `folder` / `jira` / `other` |
+| `auth_mode` | `login` / `public` |
+| `filter_type` | `settled` / `new_only` / `modified_after` / `status` / `status_category` / `priority` |
+| `mode` | `structured` / `advanced` |
+| `entry_point` | `first_setup` / `later` |
+| `n_filters_bucket` | `0` / `1-10` / `11-100` / `101-1000` / `1000+` |
+
+Example payload as sent:
+
+```json
+{
+  "event": "filter_removed",
+  "distinct_id": "7f3c1a52-0d4e-4b8a-9c21-5e6f0a1b2c3d",
+  "uuid": "0b9c6f1e-2a47-4d35-8f10-6c7e9d2a4b58",
+  "timestamp": "2026-10-08T09:15:02Z",
+  "properties": {
+    "source_type": "folder",
+    "auth_mode": "login",
+    "filter_type": "settled",
+    "mode": "structured",
+    "entry_point": "later",
+    "n_filters_bucket": "0",
+    "app_version": "1.2.3",
+    "deployment": "local",
+    "session_id": "9e1d4c7a2b6f4e8d8a3c5b7f1e2d4a6c",
+    "is_internal": false,
+    "$process_person_profile": false,
+    "$geoip_disable": true
+  }
+}
+```
+
+### `filter_preview_viewed`
+
+MD-261, D-SF-8: is the preview of a filter looked at before saving? Buckets only, never names. Emitted from: ui, cli. `held_bucket` counts the files the filter keeps out or keeps as they are.
+
+| Property | Allowed values |
+|---|---|
+| `source_type` | `folder` / `jira` / `other` |
+| `auth_mode` | `login` / `public` |
+| `matches_bucket` | `0` / `1-10` / `11-100` / `101-1000` / `1000+` |
+| `held_bucket` | `0` / `1-10` / `11-100` / `101-1000` / `1000+` |
+
+Example payload as sent:
+
+```json
+{
+  "event": "filter_preview_viewed",
+  "distinct_id": "7f3c1a52-0d4e-4b8a-9c21-5e6f0a1b2c3d",
+  "uuid": "0b9c6f1e-2a47-4d35-8f10-6c7e9d2a4b58",
+  "timestamp": "2026-10-08T09:15:02Z",
+  "properties": {
+    "source_type": "folder",
+    "auth_mode": "login",
+    "matches_bucket": "11-100",
+    "held_bucket": "1-10",
+    "app_version": "1.2.3",
+    "deployment": "local",
+    "session_id": "9e1d4c7a2b6f4e8d8a3c5b7f1e2d4a6c",
+    "is_internal": false,
+    "$process_person_profile": false,
+    "$geoip_disable": true
+  }
+}
+```
+
+### `filter_saved_zero_match`
+
+MD-261, LQ-SF-4: how often a filter that matches nothing is saved (is the preview understood?). Emitted from: ui, cli.
+
+| Property | Allowed values |
+|---|---|
+| `source_type` | `folder` / `jira` / `other` |
+| `auth_mode` | `login` / `public` |
+
+Example payload as sent:
+
+```json
+{
+  "event": "filter_saved_zero_match",
+  "distinct_id": "7f3c1a52-0d4e-4b8a-9c21-5e6f0a1b2c3d",
+  "uuid": "0b9c6f1e-2a47-4d35-8f10-6c7e9d2a4b58",
+  "timestamp": "2026-10-08T09:15:02Z",
+  "properties": {
+    "source_type": "folder",
+    "auth_mode": "login",
     "app_version": "1.2.3",
     "deployment": "local",
     "session_id": "9e1d4c7a2b6f4e8d8a3c5b7f1e2d4a6c",

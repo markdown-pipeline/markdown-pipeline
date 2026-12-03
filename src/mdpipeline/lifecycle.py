@@ -38,6 +38,23 @@ def uninstall_command(method: str) -> str:
         method, f"{sys.executable} -m pip uninstall mdpipeline")
 
 
-def run_command(command: list[str]) -> int:
-    """Run an update command with its output shown to the person. Returns the exit code."""
-    return subprocess.run(command).returncode
+class CommandExit(int):
+    """An exit code that also carries what the command printed (MD-209: the update reads uv's own pin hint from it)."""
+
+    output: str
+
+    def __new__(cls, code: int, output: str = "") -> "CommandExit":
+        self = super().__new__(cls, code)
+        self.output = output
+        return self
+
+
+def run_command(command: list[str]) -> CommandExit:
+    """Run an update command with its output shown to the person (line by line, as it comes). Returns the exit code, which also holds the output."""
+    lines: list[str] = []
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            lines.append(line)
+    return CommandExit(proc.returncode, "".join(lines))

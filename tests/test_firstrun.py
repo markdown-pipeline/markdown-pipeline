@@ -1,5 +1,6 @@
 """MD-118: the guided first run, backend. Defaults everywhere, a review before anything is written, resume state."""
 import os
+from datetime import timedelta
 
 import winsupport
 from mdpipeline import firstrun
@@ -33,8 +34,8 @@ def test_jira_draft_uses_the_site_label_and_the_90_day_default_query():
     d = firstrun.build_draft({"source": "jira", "site": "https://Acme.atlassian.net/jira/", "email": "d@acme.dev", "token": "t"})
     assert d["name"] == "acme-jira"
     s = d["sources"][0]
-    assert (s["type"], s["site"], s["jql"]) == ("jira", "https://acme.atlassian.net", firstrun.DEFAULT_JQL)
-    assert firstrun.DEFAULT_JQL == "updated >= -90d ORDER BY updated DESC"
+    assert (s["type"], s["site"], s["jql"]) == ("jira", "https://acme.atlassian.net", firstrun.default_jql())
+    assert s["jql"] == f'updated >= "{(firstrun.today_utc() - timedelta(days=90)).isoformat()}" ORDER BY updated DESC'      # MD-253: pinned, not rolling
 
 
 # review: what will be written, shown before anything is written ------------------------------------
@@ -159,7 +160,7 @@ def test_progress_keeps_the_step_and_what_was_typed_but_never_the_token(brain, t
     with running_ui(brain) as ui:
         ui.post("/api/first-run/progress", body)
         _, res = ui.get("/api/first-run/progress")
-    assert res["defaults"] == {"jql": firstrun.DEFAULT_JQL, "token_page": "https://id.atlassian.com/manage-profile/security/api-tokens"}
+    assert res["defaults"] == {"jql": firstrun.default_jql(), "token_page": "https://id.atlassian.com/manage-profile/security/api-tokens"}
     assert res["progress"] == {"step": "connect", "source": "jira", "site": "acme", "email": "d@acme.dev"}
     assert TOKEN not in (firstrun.progress_path()).read_text()
 

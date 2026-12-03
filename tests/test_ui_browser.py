@@ -392,10 +392,12 @@ def test_the_open_ui_updates_after_a_cli_sync_within_three_seconds(page, two):
         open_app(page, ui)
         solo = page.locator("li.prow", has_text="solo")
         expect(solo).to_contain_text("not synced yet")
-        started = time.monotonic()
         subprocess.run([sys.executable, "-m", "mdpipeline", "--brain", str(two.root), "sync", "solo"], check=True, capture_output=True)
-        expect(solo).to_contain_text("1 created", timeout=3000)
-        assert time.monotonic() - started < 3.5
+        # MD-251: the ~3 s is counted from the end of the CLI sync (the user's view), not from process start-up,
+        # which on a slow runner alone can take seconds. Wait on the state, then check the delay.
+        synced = time.monotonic()
+        expect(solo).to_contain_text("1 created", timeout=15000)
+        assert time.monotonic() - synced < 3.5
         # and the badge: an external conflict shows up without reload
         (two.root / "raw/projects/solo/s.md").write_text("edited")
         subprocess.run([sys.executable, "-m", "mdpipeline", "--brain", str(two.root), "sync", "solo"], capture_output=True)

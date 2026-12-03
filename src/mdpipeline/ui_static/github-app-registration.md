@@ -28,7 +28,7 @@ form and copy the values from the manifest.
 
 9. On the app's page copy the **client ID** (looks like `Iv1.0123456789abcdef`, or `Iv23...`) and note the app **slug** (the last part of
    `https://github.com/apps/<slug>`). **Do not** generate a client secret or a private key: the app never uses them. Enter both in the app: in the
-   UI, editor, "Where the files land", GitHub repository, Sign in with GitHub, fields "Client ID" and "App slug" (Save; no restart), or in a terminal
+   UI, editor, "Where the files go", GitHub repository, Sign in with GitHub, fields "Client ID" and "App slug" (Save; no restart), or in a terminal
    `mdpipeline github-app set --client-id ID --slug SLUG`. They are public values, kept in the app data directory (not in the vault).
 10. **Install App** (left menu) > install on your account > **Only select repositories** > pick the **scratch repository**
     (a throw-away repo, never the real brain repo) > Install.

@@ -52,6 +52,9 @@ you open the app. We do not build a profile of a person. Like any web request, e
 | A source is connected | `source_connected`, `source_added`, `source_toggled`, `source_removed`, `pipeline_created` | the kind of source, how many sources or pipelines, on or off, and how old it was (a range) |
 | You choose where files go | `target_connected` | folder or GitHub |
 | You narrow what is read | `source_scope_edited` | the kind of filter and which fields it uses (such as "status"), never the values |
+| You turn a filter on or off | `filter_added`, `filter_removed` | which kind of filter (settled, new only, modified after), where you were (first setup or later) and how many filters are set (a range). Never the values: no minutes, dates or paths |
+| You preview a filter | `filter_preview_viewed` | how many files match and how many it keeps out, as ranges |
+| You save a filter that matches nothing | `filter_saved_zero_match` | only that it happened |
 | You choose a folder | `folder_pick` | whether you browsed, typed the path or took a recent folder. Never the path or the folder's name |
 | You choose Jira projects | `jira_project_pick` | whether you ticked projects in the list or wrote your own query, and how many (a range). Never the project names or keys |
 | You choose a GitHub branch | `branch_pick` | whether you chose it from the repository's list or typed it. Never the branch name |

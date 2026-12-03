@@ -17,6 +17,8 @@ NEXT_STEPS = {
                      "to see the exact command to fix its permissions (chmod 600 on the file), then Sync now. Pipelines that need no secret keep syncing."),
     "credential-conflict": ("Two pipelines use different credentials for one repository and branch", "Nothing was written or deleted, and these pipelines do not sync "
                             "until this is resolved. Give them the same credential (Edit the target and use the same token or sign-in), or move one of them to another branch."),
+    "app-not-installed": ("Install the Markdown Pipeline App on this repo", "Nothing was written or deleted. Install the App on this repository, then Sync now: "
+                          "https://github.com/apps/markdown-pipeline/installations/new\nIf it is installed, check the repository name and the branch in \"Where the files go\"."),
     "error": ("The repository could not be read or written", "Nothing was written. Use Test connection on the pipeline's target to see what is wrong."),
 }
 CLONE_NEXT_STEP = ("Commit or stash your changes in the clone (or fix its remote or branch), then Sync now. "

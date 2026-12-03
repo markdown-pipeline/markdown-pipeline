@@ -104,8 +104,10 @@ def test_every_event_of_the_spec_is_in_the_allowlist():
     assert SPEC_EVENTS <= set(EVENTS)
 
 
-def test_filter_events_and_team_events_are_not_in_the_first_release_allowlist():
-    assert not [n for n in EVENTS if n.startswith("filter_")] and "teammate_added" not in EVENTS
+def test_only_the_four_content_free_filter_events_are_allowed_and_team_events_are_not():
+    """MD-261 (MP-50 §Events) added the filter events; nothing else starting with filter_ may appear, and team events still wait."""
+    assert sorted(n for n in EVENTS if n.startswith("filter_")) == ["filter_added", "filter_preview_viewed", "filter_removed", "filter_saved_zero_match"]
+    assert "teammate_added" not in EVENTS
 
 
 def test_the_first_agent_read_and_schedule_events_carry_the_properties_product_asked_for():

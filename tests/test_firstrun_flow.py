@@ -1,11 +1,12 @@
 """MD-159 backend: the time window of the project query, the destination check, the new usage step and property, folder -> folder needs no vault."""
 import json
+from datetime import date, timedelta
 
 import pytest
 import winsupport
 
 from fake_jira import FakeJira
-from mdpipeline import jira_api, jira_picker, usage_events
+from mdpipeline import firstrun, jira_api, jira_picker, usage_events
 from mdpipeline.usage_events import EVENTS
 from test_jira_sync import EMAIL, TOKEN
 from uihelper import running_ui
@@ -13,14 +14,15 @@ from uihelper import running_ui
 
 # --- AC3: the time window is built (build-jql takes it) ---------------------------------------------------------------
 @pytest.mark.parametrize("keys,days,jql", [
-    (["BB", "AA"], 30, "project in (AA, BB) AND updated >= -30d ORDER BY updated DESC"),
-    (["AA"], 90, "project in (AA) AND updated >= -90d ORDER BY updated DESC"),
+    (["BB", "AA"], 30, 'project in (AA, BB) AND updated >= "2026-10-23" ORDER BY updated DESC'),
+    (["AA"], 90, 'project in (AA) AND updated >= "2026-08-24" ORDER BY updated DESC'),
     (["AA"], None, "project in (AA) ORDER BY updated DESC"),
-    ([], 90, "updated >= -90d ORDER BY updated DESC"),
-    ([], 30, "updated >= -30d ORDER BY updated DESC"),
+    ([], 90, 'updated >= "2026-08-24" ORDER BY updated DESC'),
+    ([], 30, 'updated >= "2026-10-23" ORDER BY updated DESC'),
     ([], None, "ORDER BY updated DESC"),
 ])
-def test_the_query_takes_projects_and_a_time_window(keys, days, jql):
+def test_the_query_takes_projects_and_a_time_window(keys, days, jql, monkeypatch):
+    monkeypatch.setattr(firstrun, "today_utc", lambda: date(2026, 11, 22))      # MD-253: the window is pinned to the save date
     assert jira_picker.build_jql(keys, days=days, window=True) == jql
 
 
@@ -37,7 +39,7 @@ def test_a_window_that_is_not_30_90_or_all_time_is_refused():
 def test_the_endpoint_takes_a_window_and_no_projects(brain):
     with running_ui(brain) as ui:
         status, res = ui.post("/api/jira/build-jql", {"keys": [], "days": 30})
-        assert status == 200 and res["jql"] == "updated >= -30d ORDER BY updated DESC"
+        assert status == 200 and res["jql"] == f'updated >= "{(date.today() - timedelta(days=30)).isoformat()}" ORDER BY updated DESC'
         status, res = ui.post("/api/jira/build-jql", {"keys": ["MD", "MP"], "days": None})
         assert res["jql"] == "project in (MD, MP) ORDER BY updated DESC"
         status, _ = ui.post("/api/jira/build-jql", {"keys": []})

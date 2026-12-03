@@ -53,7 +53,7 @@ def test_the_branch_defaults_to_the_repositorys_default_branch(fake, brain, make
     assert load_config(brain).get("p").destination["branch"] == "main"
 
 
-@pytest.mark.parametrize("kwargs,needle", [({"repo": "nobody/nothing"}, "not found"), ({"extra": ("--branch", "nope")}, "branch")])
+@pytest.mark.parametrize("kwargs,needle", [({"repo": "nobody/nothing"}, "isn't installed"), ({"extra": ("--branch", "nope")}, "branch")])
 def test_validation_failures_save_nothing_and_store_no_token(fake, brain, make_source, capsys, monkeypatch, kwargs, needle):
     code, out, err = add(capsys, monkeypatch, brain, make_source, *kwargs.get("extra", ()), repo=kwargs.get("repo", "acme/brain"))
     assert code == 2 and needle in err.lower()

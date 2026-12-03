@@ -11,13 +11,13 @@ import threading
 import time
 from collections.abc import Callable
 
-from . import filelock, scheduler
+from . import autostart, filelock, scheduler
 from .vault import data_dir
 
 TICK_SECONDS = 60
 STARTUP_WAIT_SECONDS = 3.0          # MD-166: how long a command waits for a process it just started to take the lock
 STARTUP_POLL_SECONDS = 0.2
-RESTART_WAIT_SECONDS = 900           # MD-204: a replacement process waits this long for the old one to finish its sync and let go of the lock
+RESTART_WAIT_SECONDS = autostart.STOP_WAIT_SECONDS           # MD-204: a replacement process waits this long for the old one to finish its sync and let go of the lock
 SAFE_STOP_VERSION = "0.1.16"          # MD-204: the first version whose SIGTERM handler lets the sync it is on finish (older ones end at once)
 UNKNOWN_VERSION = "unknown"          # a process that holds the lock but left no version record: it started before MD-204, so it is older than this code
 RESTART_PENDING_SECONDS = 120          # MD-218: after a restart is requested, status says "restarting" this long (at least 60 s; a sync in progress finishes first), then "Restart it" again
@@ -156,6 +156,14 @@ def running_version() -> str | None:
     return UNKNOWN_VERSION
 
 
+def holder_pid() -> int | None:
+    """MD-175: the process id written in the lock file (the process that holds it), or ``None``."""
+    try:
+        return int(_lock_path().read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+
+
 def is_outdated() -> bool:
     """MD-204: a background process runs, and its version is older than the installed one. Never true for a newer one (a checkout run beside an
     installed copy must not make the two restart each other)."""
@@ -192,6 +200,9 @@ def restart(*, refresh_request: bool = True) -> str:
         autostart.start_now(how="app_start")
         return "started"
     safe = stops_safely(running_version())
+    if autostart.restart_user_service(holder_pid()):          # MD-175: the user service's own process: systemd replaces it, no detached process
+        mark_restart_requested(only_if_none=not refresh_request)
+        return "restarting" if safe else "restarting-unsafe"
     if not stop():
         return "could-not-stop"
     mark_restart_requested(only_if_none=not refresh_request)          # MD-218: status says "restarting" for a while, not "Restart it"

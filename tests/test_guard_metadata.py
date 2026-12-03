@@ -103,7 +103,7 @@ def test_the_cli_says_how_many_updates_are_metadata_only_and_do_not_count(ten, c
     front_only(src, range(3))
     main(["--brain", str(brain.root), "sync", "p", "--dry-run"])
     out = capsys.readouterr().out
-    assert "3 metadata-only" in out and "not counted" in out
+    assert "3 metadata-only" in out and "do not count towards a big change" in out
 
 
 def test_jira_assignee_change_is_a_metadata_only_update(brain, add_pipeline, monkeypatch):

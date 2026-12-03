@@ -37,6 +37,8 @@ class Source:
     type: str = "folder"
     options: dict = field(default_factory=dict)
     enabled: bool = True          # MD-103: an Off source keeps its setup but is not read; its files are kept and stay owned
+    filters: dict = field(default_factory=dict)      # MD-261: folder filters (settled_minutes, modified_after, new_only); empty = bring in everything
+    preset_used: bool | None = field(default=None, compare=False, repr=False)      # MD-263: the editor says the filters started from a preset; never saved, only read by the usage event
 
     def __post_init__(self) -> None:
         if self.type == "folder":
@@ -47,21 +49,23 @@ class Source:
     def to_dict(self) -> dict:
         off = {} if self.enabled else {"enabled": False}          # absent means On, so existing configs are unchanged
         if self.type == "folder":
-            return {"path": self.path, "label": self.label, **off}
+            return {"path": self.path, "label": self.label, **off, **({"filters": dict(self.filters)} if self.filters else {})}
         persisted = {k: v for k, v in self.options.items() if not k.startswith("_")}      # "_..." options live in memory only (typed, unsaved values)
-        return {"type": self.type, "label": self.label, "path": self.path, **({"options": persisted} if persisted else {}), **off}
+        return {"type": self.type, "label": self.label, "path": self.path, **({"options": persisted} if persisted else {}), **off,
+                **({"filters": dict(self.filters)} if self.filters else {})}
 
     def public_dict(self) -> dict:
         """How the source is shown to the user (CLI, UI, MCP): what it is, never a credential (only that references exist)."""
         if self.type == "jira":
             return {"type": "jira", "label": self.label, "path": self.path, "site": self.options.get("site", ""), "jql": self.options.get("jql", ""),
-                    "enabled": self.enabled}
-        return {"path": self.path, "label": self.label, **({"type": self.type} if self.type != "folder" else {}), "enabled": self.enabled}
+                    "enabled": self.enabled, **({"filters": dict(self.filters)} if self.filters else {})}
+        return {"path": self.path, "label": self.label, **({"type": self.type} if self.type != "folder" else {}), "enabled": self.enabled,
+                **({"filters": dict(self.filters)} if self.filters else {})}
 
     @classmethod
     def from_dict(cls, data: dict) -> "Source":
         return cls(data.get("path", ""), data.get("label", ""), data.get("type", "folder"), dict(data.get("options") or {}),
-                   enabled=data.get("enabled", True) is not False)
+                   enabled=data.get("enabled", True) is not False, filters=dict(data.get("filters") or {}))
 
 
 @dataclass

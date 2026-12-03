@@ -30,6 +30,12 @@ class TargetAuthError(TargetError):
     category = "auth"
 
 
+class AppNotInstalled(TargetError):
+    """MD-158: GitHub answered "not found" for a repository or branch the token is valid for, which is most often an App that is not installed on it."""
+
+    category = "app-not-installed"
+
+
 class TargetRateLimited(TargetError):
     category = "rate-limited"
 

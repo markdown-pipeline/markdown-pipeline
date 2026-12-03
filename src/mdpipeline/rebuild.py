@@ -169,7 +169,7 @@ def apply_rebuild(brain: Brain, approve: bool = False, trigger: str = "cli", pip
     bound, group = target_group(brain, config, pipeline)
     preview = _rebuild_preview(bound, config, group)
     if preview.needs_approval and not approve:
-        raise RebuildRefused("With this state the next sync would delete or overwrite more files than the big-change guard allows "
+        raise RebuildRefused("With this state the next sync would delete or overwrite more files than the big-change limit allows "
                              "(see the preview). Check that your source folders are mounted and complete, then repeat with --approve.")
     with brain_lock(brain):
         state = State(bound)

@@ -4,7 +4,7 @@ Exit codes (stable, scriptable):
   0 success (also: pipeline paused, nothing to do)
   1 runtime error, or a sync whose result is ``error``
   2 validation or usage error (including "no brain registered")
-  3 sync blocked by the big-change guard
+  3 sync waiting for your OK (it would change many files)
   4 sync finished with conflicts
   5 busy: another sync is running (retry later)
 """
@@ -28,6 +28,7 @@ from .locking import BusyError
 from .naming import DEFAULT_NAME_POLICY, POLICY_NAMES
 from .removal import ConfirmationRequired, remove_pipeline, remove_source
 from .service import NotFound, ValidationFailed, create_pipeline, set_paused, update_pipeline
+from . import filters as filters_mod
 from .planner import NEXT_STEP
 from .rebuild import MISMATCH, RebuildRefused, apply_rebuild, rebuild_preview
 from .recovery import RestoreError, apply_restore, preview_restore
@@ -107,7 +108,7 @@ def parse_source(text: str) -> Source:
 
 
 def jira_flags(sp, adding: bool) -> None:
-    g = sp.add_argument_group("Jira source", "Bring Jira Cloud issues into the brain: one JQL query is one source, each issue one file. Read-only. "
+    g = sp.add_argument_group("Jira source", "Bring Jira Cloud issues into the output folder: one JQL query is one source, each issue one file. Read-only. "
                               "Give your Atlassian email; the API token is asked for (hidden prompt) or read with --jira-stdin. Both are checked against Jira "
                               "and then kept in the app vault. Older setups use references (env:NAME, keychain:SERVICE) instead.")
     g.add_argument("--jira-label", metavar="LABEL", help="label of the Jira source (default: jira)" if adding else "label of the Jira source to add or change")
@@ -124,7 +125,7 @@ def jira_flags(sp, adding: bool) -> None:
 
 def target_flags(sp, adding: bool) -> None:
     g = sp.add_argument_group("Target (where the pipeline's files land)",
-                              "By default the brain's own folder. Or another folder (--directory), or a GitHub repository (--github). "
+                              "By default the output folder itself. Or another folder (--directory), or a GitHub repository (--github). "
                               "A GitHub token is never given as an argument: you are asked for it (hidden), or pass it with --stdin; it is kept in the app vault.")
     g.add_argument("--directory", metavar="PATH", help="land the files in this folder (its own state is kept there)")
     g.add_argument("--github", metavar="OWNER/REPO", help="land the files in this GitHub repository (one commit per sync)")
@@ -164,10 +165,11 @@ def background_off_text() -> str:
 def build_parser() -> argparse.ArgumentParser:
     parser = SafeParser(
         prog="mdpipeline",
-        description="Copy Markdown from your project folders into an output folder (your brain), with provenance. "
-                    "Run `mdpipeline init` in the brain directory, add a pipeline, dry-run, then sync.",
-        epilog="Exit codes: 0 ok, 1 runtime error, 2 validation/usage error, 3 blocked by the guard, 4 conflicts, 5 busy.")
-    parser.add_argument("--brain", metavar="DIR", help="brain directory (default: the registered brain at or above the current directory)")
+        description="Keep Markdown copies of your Jira issues and folders in an output folder, with the source of each file. "
+                    "First command after installing: mdpipeline start (opens the app and sets everything up). "
+                    "From the command line instead: run mdpipeline init in your output folder, add a pipeline, dry-run, then sync.",
+        epilog="Exit codes: 0 ok, 1 runtime error, 2 validation/usage error, 3 waiting for your OK, 4 conflicts, 5 busy.")
+    parser.add_argument("--brain", metavar="DIR", help="output folder (default: the output folder set up at or above the current directory)")
     from .usage_events import INSTALL_METHOD
 
     parser.add_argument("--install-method", choices=INSTALL_METHOD.values, help=argparse.SUPPRESS)      # MD-197: set by the MCP Registry entry (server.json), not typed by people
@@ -176,12 +178,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", "-V", action="version", version=f"mdpipeline {app_version}", help="print the version and exit")     # MD-221
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
-    p = sub.add_parser("init", help="choose the folder where your Markdown files go (the \"brain\")",
-                       description="Register DIR (default: current directory) as the brain: it holds the configuration, the activity log and the lock. "
+    p = sub.add_parser("init", help="choose the output folder: where your Markdown files go",
+                       description="Register DIR (default: current directory) as the output folder: it holds the configuration, the activity log and the lock. "
                                    "DIR can be any folder (add --create to make it). Safe to repeat. Where each pipeline's files land "
                                    "(a folder or a GitHub repository) is chosen per pipeline: see `mdpipeline pipeline add --help`.")
     p.add_argument("dir", nargs="?", default=".")
-    p.add_argument("--create", action="store_true", help="create DIR if it does not exist (for a brain whose pipelines all go elsewhere)")
+    p.add_argument("--create", action="store_true", help="create DIR if it does not exist (for an output folder whose pipelines all go elsewhere)")
     for moved in ("--github", "--branch", "--credential", "--clone"):
         p.add_argument(moved, help=argparse.SUPPRESS)
 
@@ -237,10 +239,10 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--include", action="append", metavar="GLOB", help="include glob (repeatable; replaces the default **/*.md)")
         sp.add_argument("--exclude", action="append", metavar="GLOB", help="exclude glob (repeatable; replaces the defaults: .git, node_modules, .obsidian and all dot-folders)")
         sp.add_argument("--on-delete", choices=["delete", "keep"], help="what to do when a source file is deleted (default: delete)")
-        sp.add_argument("--guard-percent", type=float, help="big-change guard threshold in percent (default 40)")
+        sp.add_argument("--guard-percent", type=float, metavar="PERCENT", help="ask for your OK when a sync would change more than this share of the files, in percent (default 40)")
         sp.add_argument("--name-policy", metavar="POLICY", help="file-name policy: " + ", ".join(POLICY_NAMES) + ("; default for new pipelines: " + DEFAULT_NAME_POLICY if adding else ""))
         sp.add_argument("--name-pattern", metavar="PATTERN", help="custom file-name pattern (implies --name-policy custom), e.g. {date}_{slug}. Variables: {date} {slug} {name} {source} {pipeline}")
-        sp.add_argument("--guard-min-files", type=int, help="the guard only triggers for at least this many files (default 5)")
+        sp.add_argument("--guard-min-files", type=int, metavar="N", help="only ask for your OK when at least this many files would change (default 5)")
 
     add = psub.add_parser("add", help="create a pipeline from source folders and/or a Jira source", description="Create a pipeline. --source is PATH or LABEL=PATH and can be repeated; the label defaults to the folder name. Add a Jira source with the --jira-* flags (alone or together with folders).")
     add.add_argument("name")
@@ -249,7 +251,7 @@ def build_parser() -> argparse.ArgumentParser:
     target_flags(add, True)
     rules(add, True)
 
-    rm = psub.add_parser("remove", help="remove a pipeline (its files STAY in the brain, unowned, unless --purge)",
+    rm = psub.add_parser("remove", help="remove a pipeline (its files STAY in the output folder, no longer updated, unless --purge)",
                          description="Remove a pipeline. By default every file it created stays in the output folder and becomes unowned: "
                                      "no pipeline will touch it again. --purge deletes the files it owns (except any you edited) after confirmation.")
     rm.add_argument("name")
@@ -271,7 +273,7 @@ def build_parser() -> argparse.ArgumentParser:
                                      "Nothing is uploaded by the move itself: the next sync does that through the plan.")
     ct.add_argument("name")
     target_flags(ct, True)
-    ct.add_argument("--brain-folder", action="store_true", help="move back to the brain's own folder")
+    ct.add_argument("--brain-folder", action="store_true", help="move back to the output folder itself")
     ct.add_argument("--apply", action="store_true", help="apply the change after showing the plan (without it you are asked, or nothing is changed)")
 
     sc = psub.add_parser("scrub-paths", help="one-time: replace machine paths in the provenance of a GitHub pipeline's existing files by a stable label",
@@ -299,12 +301,17 @@ def build_parser() -> argparse.ArgumentParser:
     edit.add_argument("--add-source", action="append", metavar="[LABEL=]PATH", help="add a source folder")
     jira_flags(edit, False)
     edit.add_argument("--rename-label", nargs=2, metavar=("OLD", "NEW"), help="rename a folder label; the next dry-run shows the files that move")
-    edit.add_argument("--remove-source", metavar="LABEL", help="remove a folder; its files stay in the brain, unowned (unless --delete-files)")
+    edit.add_argument("--remove-source", metavar="LABEL", help="remove a folder; its files stay in the output folder, unowned (unless --delete-files)")
     edit.add_argument("--source-off", action="append", metavar="LABEL", help="switch a source Off: it keeps its setup, is not read, and its files are kept and stay owned (never deleted)")
     edit.add_argument("--source-on", action="append", metavar="LABEL", help="switch a source back On; the plan of the next sync (what changed while it was off) is shown")
-    edit.add_argument("--dry-run", action="store_true", help="with --remove-source or --source-on: show what it would do (files kept or deleted, the plan, the guard) and change nothing")
-    edit.add_argument("--delete-files", action="store_true", help="with --remove-source: also delete that folder's files (goes through the big-change guard)")
-    edit.add_argument("--approve", action="store_true", help="with --delete-files: approve a guard-blocked deletion shown by the previous attempt")
+    edit.add_argument("--filter", nargs=2, action="append", metavar=("LABEL", "SETTING"),
+                      help="narrow what a source brings in. SETTING for a folder: settled=MINUTES (only files that have stopped changing), modified-after=YYYY-MM-DD, "
+                           "or new-only (only files first seen from now on). For Jira: status=NAME, status-category=NAME or priority=NAME (several names separated by commas). "
+                           "Saving a filter never deletes what you already have; a Jira issue you already have keeps updating. Use --clear-filters to take filters off")
+    edit.add_argument("--clear-filters", action="append", metavar="LABEL", help="take all filters off a source")
+    edit.add_argument("--dry-run", action="store_true", help="with --remove-source or --source-on: show what it would do (files kept or deleted, the plan, whether it waits for your OK) and change nothing")
+    edit.add_argument("--delete-files", action="store_true", help="with --remove-source: also delete that folder's files (if that is many files, it waits for your OK first)")
+    edit.add_argument("--approve", action="store_true", help="with --delete-files: give your OK to a deletion that was waiting for it, as shown by the previous attempt")
     target_flags(edit, False)
     rules(edit, False)
 
@@ -313,8 +320,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("pipeline", nargs="?", help="pipeline name (or use --all)")
     sp.add_argument("--all", action="store_true", help="sync every pipeline that is not paused")
     sp.add_argument("--dry-run", action="store_true", help="print the plan (create/update/delete/keep/skip/conflict, grouped by source) and write nothing")
-    sp.add_argument("--approve", action="store_true", help="approve a sync that the big-change guard blocked, for exactly the change set it showed")
-    sp.add_argument("--force", action="store_true", help="overwrite files edited in the brain (conflict b); never overwrites files the pipeline does not own")
+    sp.add_argument("--approve", action="store_true", help="give your OK to a sync that was waiting for it, for exactly the change set it showed")
+    sp.add_argument("--force", action="store_true", help="overwrite files edited in the output folder (conflict b); never overwrites files the pipeline does not own")
     sp.add_argument("--json", action="store_true", help="print the result as JSON")
 
     rc = sub.add_parser("recipe", help="sync a built-in public Jira project into Markdown in one command (`recipe list` shows them)",
@@ -322,12 +329,12 @@ def build_parser() -> argparse.ArgumentParser:
     rc.add_argument("recipe_id", metavar="ID", help="a recipe id, or `list`")
 
     ui = sub.add_parser("ui", help="open the local web UI (127.0.0.1 only)",
-                        description="Start the local web UI for this brain and open it in your browser. Stop it with Ctrl+C.")
+                        description="Start the local web UI for this output folder and open it in your browser. Stop it with Ctrl+C.")
     ui.add_argument("--port", type=int, default=8765, help="port (default 8765; 0 picks a free one)")
     ui.add_argument("--no-browser", action="store_true", help="only print the URL")
 
     st = sub.add_parser("start", help="open the app (the first command after installing)",
-                        description="Open the local web UI. With no brain registered here, it makes the default one in ~/markdown-pipeline first. "
+                        description="Open the local web UI. With no output folder set up here, it makes the default one in ~/markdown-pipeline first. "
                                     "Typing just `mdpipeline` does the same. Stop it with Ctrl+C.")
     st.add_argument("--port", type=int, default=8765, help="port (default 8765; 0 picks a free one)")
     st.add_argument("--no-browser", action="store_true", help="only print the URL")
@@ -342,7 +349,7 @@ def build_parser() -> argparse.ArgumentParser:
     uc.add_argument("state", nargs="?", choices=["on", "off"], help="omit to show the current setting")
     sub.add_parser("uninstall", help="stop background sync and show how to remove the app (your files are kept)",
                    description="Turns background sync off, stops the background process and removes its login item, then prints the one command "
-                               "that removes the program. Your synced Markdown files, your brains and the app's data folder are not deleted.")
+                               "that removes the program. Your synced Markdown files, your output folders and the app's data folder are not deleted.")
 
     note = sub.add_parser("install-note")                    # the install script's one-word marker (MD-117); not listed in --help
     note.add_argument("method")
@@ -351,16 +358,19 @@ def build_parser() -> argparse.ArgumentParser:
     sub._choices_actions = [a for a in sub._choices_actions if a.dest != "install-note"]
 
     cx = sub.add_parser("connect", help="print the MCP config snippet for Claude Code and Codex",
-                        description="Print ready-to-paste MCP configuration for your agent, with this brain's path filled in.")
+                        description="Print ready-to-paste MCP configuration for your agent, with this output folder's path filled in.")
     cx.add_argument("--agent", choices=["claude", "codex"], help="only this agent (default: both)")
 
-    cn = sub.add_parser("cancel", help="cancel the change set a guard-blocked sync showed",
+    cn = sub.add_parser("cancel", help="cancel the change set a sync that was waiting for your OK showed",
                         description="Cancel a blocked sync. The pipeline stays blocked until the next sync re-checks.")
     cn.add_argument("pipeline")
 
-    st = sub.add_parser("status", help="per pipeline: last run, result, counts, conflicts, guard state and brain age")
+    st = sub.add_parser("status", help="per pipeline: last run, result, counts, conflicts, whether it waits for your OK, and time since the last successful sync")
     st.add_argument("pipeline", nargs="?")
     st.add_argument("--json", action="store_true")
+
+    fb = sub.add_parser("forget-brain", help="stop using a brain: the app forgets it (no scheduled syncs, not listed in status). Its files and vault secrets stay.")
+    fb.add_argument("dir", nargs="?", metavar="DIR", help="the brain to forget (default: the current brain, the same as --brain)")
 
     stp = sub.add_parser("state", help="recover the ownership state (restore the last good backup)",
                          description="The state (.mdpipeline/state.json) records which brain files the pipelines own. Each save keeps the previous "
@@ -379,7 +389,7 @@ def build_parser() -> argparse.ArgumentParser:
                                       "matches what the current source would produce. Files that do not match are left unowned and listed. "
                                       "Without --apply nothing is written. Only for a missing or unreadable state.")
     rb.add_argument("--apply", action="store_true", help="write the rebuilt state (after you have read the preview)")
-    rb.add_argument("--approve", action="store_true", help="the big-change guard would block the next sync: apply anyway")
+    rb.add_argument("--approve", action="store_true", help="the next sync would be waiting for your OK: apply anyway")
 
     sub.add_parser("mcp", help="start the MCP server (stdio); your agent client launches this on demand",
                    description="Run the local MCP server over stdio. Agent clients (Claude Code, Codex) start it themselves; see `mdpipeline connect`.")
@@ -443,6 +453,10 @@ def report_validation(result, stream_errors: bool = True) -> None:
     if stream_errors:
         for issue in result.errors:
             err(f"Error: {issue.message}")
+        if any(issue.code == "jira-auth" for issue in result.errors):         # MD-177: a rejected typed token has no saved reference to name
+            from .jira_next_step import TYPED_TOKEN_NEXT_STEP
+
+            err(TYPED_TOKEN_NEXT_STEP)
 
 
 MOVED_TARGET = ("The target is now part of each pipeline, not a setting of the brain. Choose it when you add or edit a pipeline: "
@@ -493,6 +507,16 @@ def cmd_jira(args) -> int:
     except SourceError as exc:
         usage_hooks.jira_checked(False, exc.category, public)
         err(f"Error: {exc}")
+        if exc.category == "auth" and (args.pipeline or args.source):       # MD-177: a saved source says what to do; a typed token has none to name
+            from .jira_next_step import auth_next_step
+
+            line = auth_next_step(source, args.pipeline, brain)
+            if line:
+                err(line)
+        elif exc.category == "auth":
+            from .jira_next_step import TYPED_TOKEN_NEXT_STEP
+
+            err(TYPED_TOKEN_NEXT_STEP)
         return EXIT_RUNTIME
     except CredentialError as exc:
         usage_hooks.jira_checked(False, "auth", public)
@@ -965,6 +989,8 @@ def cmd_pipeline_show(args, brain) -> int:
             print(f"        {credential_text('email', s['credentials']['email'])}; {credential_text('API token', s['credentials']['token'])}")
         else:
             print(f"    - {s['label']} (folder) {s['path']}  [{s['check']['message']}]" + ("" if s["enabled"] else "  [OFF]"))
+            if s.get("filters"):
+                print(f"        narrowed: {filter_words(s['filters'])}")
     d = data["destination"]
     if d["type"] == "github":
         print(f"  files land:  GitHub {d['repo']} @ {d['branch']} (sign-in: {'Sign in with GitHub' if d.get('auth') == 'sign-in' else 'personal access token'}"
@@ -980,13 +1006,13 @@ def cmd_pipeline_show(args, brain) -> int:
     print(f"  include:     {', '.join(data['include']) or '-'}")
     print(f"  exclude:     {', '.join(data['exclude']) or '-'}")
     print(f"  on delete:   {data['on_source_delete']}")
-    print(f"  guard:       {data['guard']['threshold_percent']:g}% of the files (at least {data['guard']['min_files']} files)")
+    print(f"  ask first:   when a sync would change more than {data['guard']['threshold_percent']:g}% of the files (at least {data['guard']['min_files']} files)")
     print(f"  files owned: {st['owned_files']}")
     commit = (st["destination"] or {}).get("last_commit")
     if commit:
         print(f"  last commit: {str(commit['sha'])[:7]} {commit.get('url', '')}")
     if st.get("pending_approval"):
-        print(f"  waiting:     the last sync stopped at the guard; approve with: mdpipeline sync {data['name']} --approve")
+        print(f"  waiting:     waiting for your OK. This sync would change many files. Review and approve with: mdpipeline sync {data['name']} --approve")
     print(f"  next sync:   mdpipeline sync {data['name']} --dry-run   (nothing is written)")
     return EXIT_OK
 
@@ -1001,6 +1027,53 @@ def parse_switches(args, current: Pipeline) -> dict[str, bool]:
     if set(off) & set(on):
         raise UsageError("Use either --source-off or --source-on for a source, not both.")
     return {**{label: False for label in off}, **{label: True for label in on}}
+
+
+def filter_words(f: dict) -> str:
+    if any(k in f for k in filters_mod.JIRA_KEYS):          # MD-262: a Jira source's filters
+        names = {"status": "status", "status_category": "status category", "priority": "priority"}
+        return "; ".join(f"only issues whose {names[k]} is {' or '.join(f[k])}" for k in filters_mod.JIRA_KEYS if f.get(k))
+    parts = ([f"only files unchanged for {f['settled_minutes']} min"] if f.get("settled_minutes") else []) \
+        + ([f"only files modified on or after {f['modified_after']}"] if f.get("modified_after") else []) \
+        + (["only files first seen from now on"] if f.get("new_only") else [])
+    return "; ".join(parts)
+
+
+FILTER_SETTINGS = ("settled=MINUTES, modified-after=YYYY-MM-DD or new-only for a folder; "
+                   "status=NAME[,NAME], status-category=NAME[,NAME] or priority=NAME[,NAME] for a Jira source")
+
+
+def parse_filter_setting(text: str) -> tuple[str, object]:
+    """MD-261: one ``--filter`` setting as (config key, value). Anything else is a usage error that says what is allowed."""
+    name, eq, value = text.partition("=")
+    if name == "new-only" and not eq:
+        return "new_only", True
+    if name == "settled" and eq:
+        if not value.isdigit():
+            raise UsageError(f"'settled' needs a whole number of minutes, like settled=30 (got '{value}').")
+        return "settled_minutes", int(value)
+    if name == "modified-after" and eq:
+        return "modified_after", value
+    jira = {"status": "status", "status-category": "status_category", "priority": "priority"}
+    if name in jira and eq:                                # MD-262: names, any one matches
+        names = [v.strip() for v in value.split(",") if v.strip()]
+        if not names:
+            raise UsageError(f"'{name}' needs at least one name, like {name}=Done.")
+        return jira[name], names
+    raise UsageError(f"Unknown filter setting '{text}'. Use {FILTER_SETTINGS}.")
+
+
+def apply_filter_edits(args, edited: Pipeline) -> None:
+    labels = {s.label: s for s in edited.sources}
+    for label in args.clear_filters or []:
+        if label not in labels:
+            raise UsageError(f"Pipeline '{edited.name}' has no source labelled '{label}'.")
+        labels[label].filters = {}
+    for label, setting in args.filter or []:
+        if label not in labels:
+            raise UsageError(f"Pipeline '{edited.name}' has no source labelled '{label}'.")
+        key, value = parse_filter_setting(setting)
+        labels[label].filters = {**labels[label].filters, key: value}
 
 
 def owned_by_label(brain: Brain, pipeline: Pipeline, label: str) -> int:
@@ -1022,7 +1095,7 @@ def print_next_sync_plan(brain: Brain, pipeline: Pipeline) -> None:
     bound.target.begin()
     plan = plan_pipeline(bound, pipeline, State.load(bound).pipeline(pipeline.name), now=time.time())
     print(f"Next sync would: {count_line(plan.counts())}")
-    print(f"Guard: {plan.guard.message}")
+    print(f"Big change check: {plan.guard.message}")
 
 
 class RemovalBlocked(Exception):
@@ -1036,7 +1109,7 @@ def print_removal_preview(brain: Brain, args) -> int:
     pv = preview_remove_source(brain, args.name, args.remove_source, delete_files=args.delete_files)
     if args.delete_files:
         print(f"Removing source '{args.remove_source}' with --delete-files would: delete {pv.deleted} files; keep {pv.left_edited} edited files (unowned).")
-        print(f"Guard: {pv.guard.message}" + ("  (blocked: it needs --approve)" if pv.guard.blocked else ""))
+        print(f"Big change check: {pv.guard.message}" + ("  (blocked: it needs --approve)" if pv.guard.blocked else ""))
     else:
         print(f"Removing source '{args.remove_source}' would leave its {pv.kept} files in the output folder kept (now unowned: no pipeline will touch them); nothing is deleted.")
     print("Nothing was changed.")
@@ -1168,6 +1241,7 @@ def cmd_pipeline(args) -> int:
         for key, value in policy_kwargs(args).items():
             setattr(edited, key, value)
         edit_target_settings(args, edited)
+        apply_filter_edits(args, edited)
         for src in edited.sources:
             if src.label in switches:
                 src.enabled = switches[src.label]
@@ -1216,7 +1290,7 @@ def cmd_pipeline(args) -> int:
             print_next_sync_plan(brain, edited)
         if (edited.name_policy, edited.name_pattern) != (current.name_policy, current.name_pattern) and State.load(brain).pipeline(args.name).files:
             print(f"The file-name policy changed. Nothing was renamed yet: run `mdpipeline sync {args.name} --dry-run` to see every "
-                  "rename (old path -> new path); the next sync applies it, and the big-change guard asks for approval above its threshold.")
+                  "rename (old path -> new path); the next sync applies it, and a big change waits for your OK first.")
         return EXIT_OK
     raise UsageError(f"Unknown pipeline action {action}")
 
@@ -1232,7 +1306,7 @@ def cmd_state_rebuild(args, brain) -> int:
     print(f"{preview.claimed_total} files would be owned again" + (" (done)" if preview.applied else "") + ".")
     for name, plan in preview.plans.items():
         print(f"  {name}: next sync would do: {count_line(plan.counts())}")
-        print(f"    guard: {plan.guard.message}")
+        print(f"    big change check: {plan.guard.message}")
     if preview.unclaimed:
         print(f"{len(preview.unclaimed)} files in the output folder are left unowned (Needs you):")
         for u in preview.unclaimed:
@@ -1275,8 +1349,8 @@ def human_age(seconds: float | None) -> str:
 
 
 def count_line(counts: dict) -> str:
-    keys = ("created", "updated", "renamed", "deleted", "kept", "skipped", "conflicts", "unchanged", "errors")
-    return ", ".join(f"{k} {counts[k]}" for k in keys if k != "renamed" or counts.get(k))
+    keys = ("created", "updated", "renamed", "deleted", "kept", "skipped", "held", "conflicts", "unchanged", "errors")
+    return ", ".join(f"{k} {counts[k]}" for k in keys if k not in ("renamed", "held") or counts.get(k))
 
 
 def front_matter_warning_lines(path: str, kind: str, line: int | None, had_copy: bool = False) -> list[str]:
@@ -1314,7 +1388,7 @@ def format_result(res: SyncResult) -> str:
                 if item.action == "unchanged":
                     continue
                 where = item.target or "-"
-                note = f"  ({item.reason})" if item.reason and not item.from_target else ""
+                note = f"  ({filters_mod.REASON_TEXT.get(item.reason, item.reason)})" if item.reason and not item.from_target else ""
                 if item.from_target:
                     note = f"  (renamed from {item.from_target})"
                 if item.warning:
@@ -1323,12 +1397,26 @@ def format_result(res: SyncResult) -> str:
                 kind = f"conflict ({item.conflict_type})" if item.action == "conflict" else ("error" if item.error else item.action)
                 lines.append(f"    {kind:<13} {where}  <- {item.display or item.source_path}{note}")
             lines.append(f"    {count_line(group.counts())}")
+            if group.filtered:
+                lines.extend(f"    filter: {line}" for line in filters_mod.summarize(group)["lines"])
         lines.append(f"  total: {count_line(res.counts())}" if len(res.plan.groups) > 1 else "")
         if res.plan.metadata_only:
-            lines.append(f"  note: {res.plan.metadata_only} metadata-only updates (front-matter or provenance changed, same body) are not counted by the guard.")
-        lines.append(f"  guard: {res.plan.guard.message}")
+            lines.append(f"  note: {res.plan.metadata_only} metadata-only updates (front-matter or provenance changed, same body) do not count towards a big change.")
+        lines.append(f"  big change check: {res.plan.guard.message}")
         lines.extend(f"  note: {n}" for n in res.plan.notes)
     return "\n".join(l for l in lines if l != "")
+
+
+def jira_auth_next_steps(brain: Brain, res: SyncResult) -> list[str]:
+    """MD-177: one next-step line for each Jira source of this run whose token was rejected, fitted to how its token is kept."""
+    from .jira_next_step import auth_next_step
+
+    pipeline = load_config(brain).get(res.pipeline)
+    if pipeline is None or not res.plan:
+        return []
+    jira = {s.label: s for s in pipeline.sources if s.type == "jira"}
+    lines = [auth_next_step(jira[g.label], res.pipeline, brain) for g in res.plan.groups if g.category == "auth" and g.label in jira]
+    return [line for line in lines if line]
 
 
 def exit_for(results: list[SyncResult]) -> int:
@@ -1357,6 +1445,30 @@ def cmd_recipe(args) -> int:
     return run_recipe(args, recipes.RECIPES[args.recipe_id], cmd)
 
 
+def cmd_forget_brain(args) -> int:
+    """MD-194: marketing's words (MM-202), verbatim. Refused while the brain still has pipelines; files and vault secrets are never touched."""
+    from .brain import CONFIG_DIR_NAME, CONFIG_FILE_NAME
+    from .schedulestore import SchedulerStore, forget_brain
+
+    if args.dir:
+        root = Path(args.dir).expanduser().resolve()
+    else:
+        root = resolve_brain(args).root
+    known = any(Path(p).resolve() == root for p in SchedulerStore().read()["brains"])
+    if not known:
+        err(f"{root} is not a brain the app knows, so there is nothing to forget.")
+        return EXIT_USAGE
+    if (root / CONFIG_DIR_NAME / CONFIG_FILE_NAME).is_file():
+        names = [p.name for p in load_config(Brain(root)).pipelines]
+        if names:
+            err(f"{root} still has {len(names)} pipeline(s): {', '.join(names)}. "
+                "Remove them first with: mdpipeline pipeline remove <name> (their files stay). Nothing was changed.")
+            return EXIT_USAGE
+    forget_brain(root)
+    print(f"Forgotten: {root}. The app no longer syncs or lists it. Its files are still there, and your vault secrets are unchanged.")
+    return EXIT_OK
+
+
 def cmd_sync(args) -> int:
     brain = resolve_brain(args)
     if not args.pipeline and not args.all:
@@ -1377,10 +1489,13 @@ def cmd_sync(args) -> int:
     else:
         for r in results:
             print(format_result(r))
+            for line in jira_auth_next_steps(brain, r):
+                print(f"  {line}")
     from . import usage_hooks
 
     for r in results:
         usage_hooks.dry_run_viewed(r)
+        usage_hooks.filter_preview_viewed(r)
     if not args.json and not getattr(args, "dry_run", False) and any(r.result in ("ok", "conflicts") and not r.dry_run for r in results):
         from .scheduler import ensure_background
 
@@ -1390,15 +1505,32 @@ def cmd_sync(args) -> int:
     return exit_for(results)
 
 
-def _updated_line() -> str:
-    """MD-204: "Updated to version X." where X is asked of the newly installed code in a new interpreter (this process still runs the old code, so its
-    own version would be wrong). If it cannot be read, the line leaves the version out rather than guess."""
+def _installed_version() -> str:
+    """MD-204: the version of the installed code, asked of a new interpreter (this process may still run the old code, so its own version would be
+    wrong). An empty string when it cannot be read."""
     try:
         done = subprocess.run([sys.executable, "-c", "import mdpipeline; print(mdpipeline.__version__)"], capture_output=True, text=True, timeout=60)
-        version = done.stdout.strip().splitlines()[-1] if done.returncode == 0 and done.stdout.strip() else ""
+        return done.stdout.strip().splitlines()[-1] if done.returncode == 0 and done.stdout.strip() else ""
     except (OSError, subprocess.SubprocessError):
-        version = ""
+        return ""
+
+
+def _updated_line(version: str | None = None) -> str:
+    """MD-204: "Updated to version X." If the version cannot be read, the line leaves it out rather than guess."""
+    version = _installed_version() if version is None else version
     return f"Updated to version {version}. Your configuration, vault and files are unchanged." if version else "Updated. Your configuration, vault and files are unchanged."
+
+
+_PIN_COMMAND = re.compile(r"`(uv tool install [^`]+)`")
+
+
+def _already_on_line(version: str, uv_output: str) -> str:
+    """MD-209: marketing's words (MM-202). uv says the tool is pinned in its own output; the command to get the newest version is uv's if it gives one."""
+    if "pinned" not in uv_output.lower():
+        return f"Already on version {version}: there was nothing newer to install. Your configuration, vault and files are unchanged."
+    hint = next((m.group(1) for line in uv_output.splitlines() if "pinned" in line.lower() or "hint" in line.lower() for m in [_PIN_COMMAND.search(line)] if m),
+                "uv tool install mdpipeline@latest")
+    return f"Already on version {version}: this install is pinned to that version, so nothing newer was installed. To get the newest version, run: {hint}"
 
 
 def cmd_update(args) -> int:
@@ -1424,6 +1556,8 @@ def cmd_update(args) -> int:
         print(winupdate.STARTED_TEXT.format(log=log))
         return EXIT_OK
     print(f"Running: {shown}", flush=True)         # MD-221: before the tool's own output (a pipe would otherwise show it after)
+    compare = method not in ("uvx", "registry")      # MD-209: a cache clean is not an upgrade; "Already on" is only said after a real upgrade command
+    before = _installed_version() if compare else ""
     try:
         code = lifecycle.run_command(command)
     except FileNotFoundError:
@@ -1432,7 +1566,11 @@ def cmd_update(args) -> int:
     if code != 0:
         err(f"Error: the update command failed (exit {code}), so the app was not updated. Nothing else was changed.")
         return EXIT_RUNTIME
-    print(_updated_line(), flush=True)
+    after = _installed_version() if compare else None
+    if before and after and before == after:         # MD-209: nothing was installed: say so, and leave the background process alone (no restart, no line about it)
+        print(_already_on_line(after, getattr(code, "output", "")), flush=True)
+        return EXIT_OK
+    print(_updated_line(after), flush=True)
     # MD-204: this process still runs the OLD code, so the restart is a new interpreter: the newly installed code answers, and its words are true
     try:
         subprocess.run([sys.executable, "-m", "mdpipeline", "schedule", "background", "restart"], check=False, timeout=120)
@@ -1576,7 +1714,7 @@ def cmd_status(args) -> int:
             if c.get("next_step"):
                 print(f"        {c['next_step']}")
         if s["guard"]:
-            print(f"    guard: {'BLOCKED - ' if s['guard']['blocked'] else ''}{s['guard']['message']}")
+            print(f"    big change check: {'WAITING FOR YOUR OK - ' if s['guard']['blocked'] else ''}{s['guard']['message']}")
         for src in s.get("sources", []):
             if src["type"] != "folder":
                 note = f"last error: {src['last_error_category']}" if src["last_error_category"] else "ok"
@@ -1908,6 +2046,8 @@ def _main(args) -> int:
             if args.release_version and args.asset_name:
                 usage.UsageStore().remember_download(args.release_version, args.asset_name)      # never fails the install; nothing is sent here
             return EXIT_OK if record_install_method(args.method) else EXIT_USAGE
+        if args.command == "forget-brain":
+            return cmd_forget_brain(args)
         if args.command == "update":
             return cmd_update(args)
         if args.command == "update-check":

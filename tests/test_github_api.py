@@ -37,7 +37,7 @@ def test_bad_token_is_an_auth_error_without_the_token_in_the_message(fake):
 def test_missing_repo_is_a_clear_error(api):
     with pytest.raises(TargetError) as exc:
         api.repo("nobody/nothing")
-    assert "nobody/nothing" in str(exc.value) and "not found" in str(exc.value).lower()
+    assert "nobody/nothing" in str(exc.value) and "isn't installed on this repo" in str(exc.value) and "repository name" in str(exc.value)
 
 
 def test_rate_limit_is_its_own_category(api, fake):

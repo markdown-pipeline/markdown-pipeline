@@ -6,6 +6,7 @@ Every function is safe to call from any code path: it never raises and never blo
 from __future__ import annotations
 
 import re
+import time
 from datetime import datetime, timezone
 
 from . import usage
@@ -136,6 +137,8 @@ def sync_finished(res, pipeline) -> None:
                 usage.emit("guard_resolved", cause="unknown", action="approved")
         elif res.result == "error" and _locked(res):
             usage.emit("notice_shown", kind=_locked(res))      # MD-161: waiting for the person to unlock is not a failure; the reliability numbers stay clean
+            if res.trigger == "schedule" and _locked(res) == "vault_locked":      # MD-193: but a scheduled run that is still locked after its bounded wait is one we count
+                usage.emit("sync_failed", error_class="vault_locked", source_type=kind, **mode, is_sample=is_sample)
         elif res.result == "error":
             usage.emit("sync_failed", error_class=_error_class_of_result(res), source_type=kind, **mode, is_sample=is_sample)
         elif res.result == "blocked":
@@ -215,6 +218,68 @@ def _source_added(source, total: int, is_sample: bool) -> None:
         _emit_jql_scope(source)
 
 
+FILTER_TYPE_OF = {"settled_minutes": "settled", "new_only": "new_only", "modified_after": "modified_after",
+                  "status": "status", "status_category": "status_category", "priority": "priority"}
+
+
+def _filter_events(was: dict, now: dict, source_type: str, entry_point: str, preset_used: bool | None = None) -> None:
+    """MD-261: a filter turned on or off. The name of the filter from a fixed list and how many are set, never a value; a changed value sends nothing."""
+    from .filters import clean
+
+    was, now = clean(was, source_type), clean(now, source_type)
+    for key, name in FILTER_TYPE_OF.items():
+        if key in now and key not in was:
+            usage.emit("filter_added", source_type=source_type, filter_type=name, mode="structured", entry_point=entry_point, n_filters_bucket=bucket(len(now)),
+                       **({} if preset_used is None else {"preset_used": preset_used}))
+        elif key in was and key not in now:
+            usage.emit("filter_removed", source_type=source_type, filter_type=name, mode="structured", entry_point=entry_point, n_filters_bucket=bucket(len(now)))
+
+
+def _filter_matches_nothing(pipeline, source) -> bool:
+    """A saved filter that lets none of the source's files through (a quick scan of the folder; nothing is read into the event)."""
+    from .filters import FILTERED_OUT, apply
+    from .sources import scan_source
+    from .state import PipelineState
+
+    scan = scan_source(source, pipeline.include, pipeline.exclude)
+    if scan.status != "ok" or not any(e.status == "candidate" for e in scan.entries):
+        return False
+    apply(scan, source.filters, PipelineState(), time.time())
+    left = [e for e in scan.entries if e.status in ("candidate", "hold")]
+    return bool(left) and all(e.status == "hold" and e.reason == FILTERED_OUT for e in left)
+
+
+def _filters_saved(old, new, entry_point: str) -> None:
+    before = {s.label: s for s in old.sources} if old is not None else {}
+    for source in new.sources:
+        if source.type not in ("folder", "jira") or not source.filters:
+            if before.get(source.label) is not None and before[source.label].filters:
+                _filter_events(before[source.label].filters, {}, before[source.label].type, entry_point)
+            continue
+        was = before.get(source.label)
+        _filter_events(was.filters if was is not None else {}, source.filters, source.type, entry_point, getattr(source, "preset_used", None))
+        if source.type == "jira":                # a Jira source's zero-match is known from the preview, not from a local scan
+            continue
+        if (was.filters if was is not None else {}) != source.filters and _filter_matches_nothing(new, source):
+            usage.emit("filter_saved_zero_match", source_type="folder")
+
+
+def filter_preview_viewed(res) -> None:
+    """A dry run of a pipeline with filters was shown: for each filtered source, how many items match and how many are kept out, as buckets."""
+    try:
+        if not (res.dry_run and res.plan):
+            return
+        from .filters import summarize
+
+        for group in res.plan.groups:
+            if group.filtered:
+                s = summarize(group)
+                usage.emit("filter_preview_viewed", source_type=group.kind or "folder", matches_bucket=bucket(s["matches"]),
+                           held_bucket=bucket(s["filtered_out"] + s["kept"] + s["waiting_to_settle"] + s["new_only_pending"]))
+    except Exception:                   # noqa: BLE001
+        return
+
+
 def pipeline_created(n_pipelines: int, pipeline) -> None:
     """A pipeline was saved (CLI or UI): the pipeline, each of its sources, its target and any narrowed scope."""
     try:
@@ -224,6 +289,7 @@ def pipeline_created(n_pipelines: int, pipeline) -> None:
             _source_added(source, len(pipeline.sources), is_sample)
         usage.emit("target_connected", target_type=target_type_of(pipeline))
         _emit_glob_scope(pipeline)
+        _filters_saved(None, pipeline, "first_setup")
     except Exception:                   # noqa: BLE001
         return
 
@@ -259,6 +325,7 @@ def pipeline_updated(old, new) -> None:
             _emit_glob_scope(new)
         if old.schedule != new.schedule:
             schedule_changed(old.schedule, new.schedule)
+        _filters_saved(old, new, "later")
     except Exception:                   # noqa: BLE001
         return
 

@@ -60,6 +60,8 @@ class FileRecord:
     name_policy: str | None = None    # the preset name or custom pattern the name was assigned under
     suffix: str | None = None         # the clash suffix (6 hex), when one was applied
     source_version: str | None = None # MD-45: the connector's change marker last written (None for folders)
+    frozen_since: str | None = None   # MD-260: ISO date a filter first held this file (its copy stays as last synced)
+    frozen_reason: str | None = None  # MD-260: the reason code of that hold
 
 
 @dataclass
@@ -169,6 +171,9 @@ def _record_dict(record: FileRecord) -> dict:
     data = asdict(record)
     if data.get("source_version") is None:
         del data["source_version"]
+    for key in ("frozen_since", "frozen_reason"):      # MD-260: only a held file carries them
+        if data.get(key) is None:
+            data.pop(key, None)
     return data
 
 

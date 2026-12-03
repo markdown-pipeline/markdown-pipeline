@@ -15,6 +15,13 @@ from test_ui_browser import browser, open_app, page, shot  # noqa: E402,F401
 from uihelper import running_ui  # noqa: E402
 
 
+def since(days):
+    """MD-253: the window is pinned to a date (UTC), not rolling."""
+    from mdpipeline import firstrun
+
+    return f'updated >= "{(firstrun.today_utc() - __import__("datetime").timedelta(days=days)).isoformat()}"'
+
+
 @pytest.fixture(autouse=True)
 def quiet(monkeypatch):
     monkeypatch.setattr(autostart, "enable", lambda **kw: None)
@@ -80,7 +87,7 @@ def test_ticking_two_projects_builds_the_query_shows_it_read_only_and_recounts(p
         some_projects(page)
         page.get_by_label("Acme Platform (ACME)").check()
         page.get_by_label("Operations (OPS)").check()
-        expect(page.locator("#fr-jql-built")).to_have_text("project in (ACME, OPS) AND updated >= -90d ORDER BY updated DESC")
+        expect(page.locator("#fr-jql-built")).to_have_text(f"project in (ACME, OPS) AND {since(90)} ORDER BY updated DESC")
         expect(page.locator("#fr-jql-built")).to_have_attribute("readonly", "")
         expect(page.locator("#fr-projects-line")).to_have_text("Every issue in ACME and OPS, newest change first.")
         expect(page.locator("#fr-count")).to_contain_text("8 issues")
@@ -91,7 +98,7 @@ def test_ticking_two_projects_builds_the_query_shows_it_read_only_and_recounts(p
         page.get_by_role("button", name="Write 8 files").click()
         expect(page.locator("#fr-ready")).to_contain_text("8 files in")
     from mdpipeline.config import load_config
-    assert load_config(brain).pipelines[0].sources[0].options["jql"] == "project in (ACME, OPS) AND updated >= -90d ORDER BY updated DESC"
+    assert load_config(brain).pipelines[0].sources[0].options["jql"] == f"project in (ACME, OPS) AND {since(90)} ORDER BY updated DESC"
 
 
 def test_search_filters_by_name_or_key_and_select_all_ticks_the_visible_ones(page, brain, site):
@@ -101,7 +108,7 @@ def test_search_filters_by_name_or_key_and_select_all_ticks_the_visible_ones(pag
         page.get_by_label("Search projects").fill("oper")
         expect(page.locator("#fr-projects input[type=checkbox]")).to_have_count(1)
         page.get_by_role("button", name="Select all").click()
-        expect(page.locator("#fr-jql-built")).to_have_text("project in (OPS) AND updated >= -90d ORDER BY updated DESC")
+        expect(page.locator("#fr-jql-built")).to_have_text(f"project in (OPS) AND {since(90)} ORDER BY updated DESC")
 
 
 def test_a_long_list_loads_more_on_request(page, brain):
@@ -138,7 +145,7 @@ def test_own_jql_wins_when_edited_and_ticking_afterwards_asks_before_overwriting
         expect(page.get_by_label("Acme Platform (ACME)")).not_to_be_checked()
         page.get_by_label("Acme Platform (ACME)").check()
         page.get_by_role("button", name="Replace my query").click()
-        expect(page.get_by_label("Which issues (JQL)")).to_have_value("project in (ACME) AND updated >= -90d ORDER BY updated DESC")
+        expect(page.get_by_label("Which issues (JQL)")).to_have_value(f"project in (ACME) AND {since(90)} ORDER BY updated DESC")
         expect(page.locator("#fr-count")).to_contain_text("6 issues")
 
 

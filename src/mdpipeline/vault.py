@@ -23,6 +23,7 @@ import secrets as _secrets
 import stat
 import subprocess
 import sys
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -388,6 +389,33 @@ def reset_session() -> None:
 
 def default_vault() -> Vault:
     return Vault(data_dir() / FILE_NAME, default_keychain(), _passphrase)
+
+
+_sleep = time.sleep           # tests replace these two to move time without waiting
+_monotonic = time.monotonic
+KEYCHAIN_WAIT_S = 90          # MD-193: how long a background sync waits for the desktop keychain after sign-in
+KEYCHAIN_POLL_S = 5
+
+
+def wait_for_keychain(timeout: float = KEYCHAIN_WAIT_S, interval: float = KEYCHAIN_POLL_S) -> bool:
+    """MD-193: for a vault whose key lives in the OS keychain, wait (bounded) until the keychain gives the key out. The desktop keychain may
+    not be unlocked yet when the background sync starts with the computer, and it answers "no key" exactly as a reset keychain does.
+
+    Returns True at once when there is nothing to wait for (no vault, an unreadable one, one that does not use the keychain, or the key is
+    there); False when the key did not appear within ``timeout`` seconds (the caller then reports the lock as before). Never changes anything."""
+    vault = default_vault()
+    try:
+        header = vault._read_file()
+    except VaultError:
+        return True
+    if not header or header.get("kdf") != "keychain":
+        return True
+    deadline = _monotonic() + timeout
+    while vault._keychain.get() is None:
+        if _monotonic() >= deadline:
+            return False
+        _sleep(interval)
+    return True
 
 
 def readiness() -> dict:

@@ -23,6 +23,8 @@ def ran(monkeypatch):
 ])
 def test_update_runs_the_one_command_of_the_install_method(method, expected, ran, monkeypatch, capsys):
     monkeypatch.setenv("MDPIPELINE_INSTALL_METHOD", method)
+    answers = iter(["0.1.15", "0.1.16"])                    # MD-209: a changed version is what makes it "Updated"
+    monkeypatch.setattr(cli, "_installed_version", lambda: next(answers))
     assert cli.main(["update"]) == 0
     assert ran == [expected]
     assert "Updated" in capsys.readouterr().out

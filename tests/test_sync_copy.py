@@ -190,14 +190,36 @@ def test_sigkill_of_a_real_process_mid_sync_converges(brain, add_pipeline, make_
     assert sync_pipeline(brain, "p", trigger="cli").counts()["unchanged"] == 20
 
 
-def test_reference_fixture_500_files_of_5kb_syncs_in_under_10_seconds(brain, add_pipeline, make_source):
+def _machine_speed_reference(tmp_path) -> float:
+    """Seconds this machine needs for plain file work of the same shape as the fixture (best of 3)."""
+    import hashlib
+
+    body = ("lorem ipsum dolor sit amet " * 200)[:5000]
+    best = float("inf")
+    for round_ in range(3):
+        folder = tmp_path / f"ref{round_}"
+        folder.mkdir()
+        start = time.monotonic()
+        for i in range(500):
+            f = folder / f"f{i}.md"
+            f.write_text(body)
+            hashlib.sha256(f.read_bytes()).hexdigest()
+        best = min(best, time.monotonic() - start)
+    return best
+
+
+def test_reference_fixture_500_files_of_5kb_syncs_in_under_10_seconds(brain, add_pipeline, make_source, tmp_path):
+    # MD-251: the 10 s budget holds on a normal machine. A slow runner (disk/CPU) gets proportionally more time,
+    # measured by a plain-file reference workload, so a slow runner cannot fail it but a real slowdown still does:
+    # the sync must stay within 40x the plain file work (about 3-4 s on a fast machine, so the 10 s floor rules there).
+    speed_ref = _machine_speed_reference(tmp_path)
     body = ("lorem ipsum dolor sit amet " * 200)[:5000]
     src = make_source("big", {f"d{i % 10}/f{i}.md": f"# {i}\n{body}" for i in range(500)})
     add_pipeline(Pipeline.new("p", [str(src)]))
     start = time.monotonic()
     res = sync_pipeline(brain, "p", trigger="cli")
     elapsed = time.monotonic() - start
-    limit = 10 if sys.platform != "win32" else 60        # MD-184: provisional, see MD-225 (~33 s measured on the Windows VM runner)
+    limit = max(10 if sys.platform != "win32" else 60, 40 * speed_ref)        # MD-184: provisional, see MD-225 (~33 s measured on the Windows VM runner)
     assert res.counts()["created"] == 500 and elapsed < limit
     start = time.monotonic()
     assert sync_pipeline(brain, "p", trigger="cli").counts()["unchanged"] == 500

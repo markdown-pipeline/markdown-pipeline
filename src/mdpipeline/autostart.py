@@ -3,6 +3,7 @@ at any time (the opt-out in Settings). ``home``, ``platform`` and ``python`` are
 from __future__ import annotations
 
 import os
+import re
 import plistlib
 import subprocess
 import sys
@@ -154,6 +155,15 @@ def service_path(*, home: Path | None = None) -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "systemd" / "user" / SERVICE
 
 
+STOP_WAIT_SECONDS = 900             # MD-175: how long systemd waits for the process to finish a sync when it stops the service (the default, 90 s, would kill a long sync)
+
+
+def _unit_text(python: str | None = None) -> str:
+    return ("[Unit]\nDescription=Markdown Pipeline (background sync)\n\n[Service]\n"
+            f"ExecStart={python or sys.executable} {' '.join(COMMAND_ARGS)} --started-by user_service\n"
+            f"Restart=on-failure\nRestartSec=30\nTimeoutStopSec={STOP_WAIT_SECONDS}\n\n[Install]\nWantedBy=default.target\n")
+
+
 def enable_user_service(*, home: Path | None = None, platform: str | None = None, python: str | None = None) -> bool:
     """Linux with a working ``systemctl --user``: install and enable a user service that runs the background process whenever the
     user's systemd manager starts (the first login by any means, SSH included; at boot too when lingering is on). Returns whether it did.
@@ -162,11 +172,40 @@ def enable_user_service(*, home: Path | None = None, platform: str | None = None
         return False
     path = service_path(home=home)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("[Unit]\nDescription=Markdown Pipeline (background sync)\n\n[Service]\n"
-                    f"ExecStart={python or sys.executable} {' '.join(COMMAND_ARGS)} --started-by user_service\n"
-                    "Restart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n", encoding="utf-8")
+    path.write_text(_unit_text(python), encoding="utf-8")
     _run("systemctl", "--user", "daemon-reload")
     result = _run("systemctl", "--user", "enable", SERVICE)
+    return result is not None and result.returncode == 0
+
+
+def _service_main_pid() -> int | None:
+    result = _run("systemctl", "--user", "show", SERVICE, "--property=MainPID", "--value")
+    try:
+        pid = int((result.stdout or "").strip()) if result is not None and result.returncode == 0 else 0
+    except ValueError:
+        return None
+    return pid or None
+
+
+def restart_user_service(holder_pid: int | None, *, home: Path | None = None) -> bool:
+    """MD-175: ``holder_pid`` (the process that holds the background lock) is the user service's own process, so replace it through systemd:
+    ``systemctl --user restart`` stops it (it finishes its sync first) and starts the new version AS the service, which keeps the service the
+    one supervised process. An older unit is rewritten first (``TimeoutStopSec``). Returns False (nothing done) anywhere else: not Linux, no
+    systemd, no unit, the service not active, or the lock held by some other process."""
+    if holder_pid is None or not sys.platform.startswith("linux") or not service_path(home=home).exists() or not _systemd_ok():
+        return False
+    active = _run("systemctl", "--user", "is-active", SERVICE)
+    if active is None or active.returncode != 0 or (active.stdout or "").strip() != "active" or _service_main_pid() != holder_pid:
+        return False
+    path = service_path(home=home)
+    try:
+        current = path.read_text(encoding="utf-8")
+        if f"TimeoutStopSec={STOP_WAIT_SECONDS}" not in current:
+            path.write_text(re.sub(r"(?m)^(Restart=on-failure\nRestartSec=\d+\n)", rf"\1TimeoutStopSec={STOP_WAIT_SECONDS}\n", current), encoding="utf-8")
+            _run("systemctl", "--user", "daemon-reload")
+    except OSError:
+        pass
+    result = _run("systemctl", "--user", "restart", "--no-block", SERVICE)
     return result is not None and result.returncode == 0
 
 

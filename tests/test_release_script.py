@@ -204,7 +204,8 @@ def test_the_public_repo_gets_the_whole_tracked_tree_without_the_workflows_and_t
     clone = tmp_path / "repo"
     assert (clone / "README.md").exists() and (clone / "install.sh").exists() and (clone / "src/mdpipeline/agents.py").exists()
     assert (clone / "what-we-send.md").exists() and (clone / "usage-events.md").exists()
-    assert not (clone / ".github").exists() and not (clone / "install.ps1").exists()
+    assert not (clone / ".github" / "workflows").exists() and not (clone / "install.ps1").exists()
+    assert (clone / ".github" / "ISSUE_TEMPLATE" / "bug_report.yml").exists()      # MD-258: the issue forms go public with the release
 
 
 def test_the_commit_names_the_version_and_a_run_without_changes_commits_nothing(rel, tmp_path):

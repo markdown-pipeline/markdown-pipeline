@@ -90,7 +90,7 @@ For development: `cd app && uv sync`, then run commands with `uv run mdpipeline 
 ## CLI quickstart (a few minutes)
 
 This is the complete flow with a throw-away demo (it is executed by `tests/test_quickstart.py`). Replace the demo
-folders with your own. The brain is simply the output folder you choose (in the real setup, your knowledge repo); new pipelines write under `raw/{relpath}` by default.
+folders with your own. Your files go to the output folder you choose (in the real setup, your knowledge repo); new pipelines write under `raw/{relpath}` by default.
 
 ```bash quickstart
 # a demo brain and a demo project with two folders
@@ -118,7 +118,7 @@ Connect your agent (the snippet already contains your brain's path and the exact
 
 The agent client starts the server itself when needed (`mdpipeline --brain DIR mcp`); there is no daemon.
 
-Where the files land is chosen **per pipeline**: by default the brain folder (as above), or add `--directory PATH` (another folder) or
+Where the files go is chosen **per pipeline**: by default the brain folder (as above), or add `--directory PATH` (another folder) or
 `--github OWNER/REPO` (a repository; sign in with GitHub or give a token, see "GitHub repository as a pipeline's target").
 
 A pipeline can also read **only Jira** (no folder needed): see "A Jira-only pipeline" in the Jira section.
@@ -172,7 +172,7 @@ pipelines:
   on_source_delete: delete        # or keep
   guard: {threshold_percent: 40, min_files: 5}
   paused: false
-  # destination: {type: github, repo: acme/team-brain, branch: main, auth: sign-in, credential: 'vault:v_0a1b2c3d'}   # optional: where the files land
+  # destination: {type: github, repo: acme/team-brain, branch: main, auth: sign-in, credential: 'vault:v_0a1b2c3d'}   # optional: where the files go
 ```
 
 An older configuration with one brain-wide `target:` is converted on first use (a backup is kept in `.mdpipeline/backups/`; the first plan shows 0 changes).
@@ -390,7 +390,7 @@ change. Four screens:
    conflicts, blocked, error, paused, syncing), **Sync now**, **Edit**, **Pause/Resume**, **Sync all**, a
    "Connect your agent (MCP)" panel with a Copy button for Claude Code and Codex. Problem statuses link to Activity.
 2. **Pipeline view mode** (click a pipeline's name; own URL `#/pipeline/NAME`, so a reload or a link reopens it): read the whole setup
-   without any risk of changing it: sources with their live check ("Folder found - N .md files", "Folder not found"), where the files land
+   without any risk of changing it: sources with their live check ("Folder found - N .md files", "Folder not found"), where the files go
    (for GitHub: repo, branch, sign-in method, clone path), target path, file-name policy with an example name, include/exclude, on-delete,
    guard and paused or active. Above the setup: the pipeline's **status** (same text and shape as the home, last sync and run counts, files owned,
    for GitHub the last commit link and the clone status), its **open Needs-you items** (each with a link to handle it in Activity; guard approval stays

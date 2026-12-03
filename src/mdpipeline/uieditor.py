@@ -45,7 +45,10 @@ def draft_to_pipeline(d: dict, keep: Pipeline | None = None) -> Pipeline:
                 options["_email"] = email                      # typed values stay in memory (the "_" options are never saved)
             if token:
                 options["_token"] = token
-            sources.append(Source(site, str(s.get("label", "")).strip() or "jira", type="jira", options=options, enabled=s.get("enabled", True) is not False))
+            jira = Source(site, str(s.get("label", "")).strip() or "jira", type="jira", options=options, enabled=s.get("enabled", True) is not False)
+            jira.preset_used = s["preset_used"] if isinstance(s.get("preset_used"), bool) else None
+            jira.filters = dict(s["filters"]) if isinstance(s.get("filters"), dict) else {}      # MD-262/263: validated on save/preview, never trusted here
+            sources.append(jira)
             continue
         src = Source(str(s.get("path", "")).strip() or ".", str(s.get("label", "")).strip())
         if not str(s.get("path", "")).strip():
@@ -53,6 +56,8 @@ def draft_to_pipeline(d: dict, keep: Pipeline | None = None) -> Pipeline:
         if not str(s.get("label", "")).strip():
             src.label = "" if not src.path else os.path.basename(src.path)
         src.enabled = s.get("enabled", True) is not False
+        src.preset_used = s["preset_used"] if isinstance(s.get("preset_used"), bool) else None
+        src.filters = dict(s["filters"]) if isinstance(s.get("filters"), dict) else {}      # MD-261: validated on save/preview, never trusted here
         sources.append(src)
     return Pipeline(
         name=str(d.get("name", "")).strip(),
@@ -74,8 +79,9 @@ def _source_draft(s: Source) -> dict:
     if s.type == "jira":
         o = s.options
         return {"type": "jira", "label": s.label, "path": s.path, "site": o.get("site", ""), "jql": o.get("jql", ""),
-                "email_ref": o.get("email_ref", ""), "token_ref": o.get("token_ref", ""), "enabled": s.enabled}
-    return {"path": s.path, "label": s.label, "enabled": s.enabled}
+                "email_ref": o.get("email_ref", ""), "token_ref": o.get("token_ref", ""), "enabled": s.enabled,
+                **({"filters": dict(s.filters)} if s.filters else {})}
+    return {"path": s.path, "label": s.label, "enabled": s.enabled, **({"filters": dict(s.filters)} if s.filters else {})}
 
 
 def pipeline_to_draft(p: Pipeline) -> dict:
@@ -104,6 +110,10 @@ def _op(item: PlanItem) -> tuple[str, str]:
         return "skip", "unchanged"
     if item.action == "keep":
         return "skip", item.reason
+    if item.action == "hold":      # MD-261: shown as a skip with its plain sentence until the editor has its own filter display (MD-263)
+        from .filters import REASON_TEXT
+
+        return "skip", REASON_TEXT.get(item.reason, item.reason)
     if item.action == "skip":
         if item.reason.startswith("target collision"):
             return "collision", item.reason
@@ -226,6 +236,9 @@ def preview(brain: Brain, body: dict) -> dict:
             break
     out["preview"] = {"groups": groups, "counts": total, "guard": guard.to_dict(), "example": example,
                       "rename_note": LINKS_NOTE if total["rename"] else ""}
+    summary = plan.to_dict().get("filters")
+    if summary:
+        out["preview"]["filters"] = summary        # MD-261: "N of M items match", what is added, what is held; zero-match is flagged in it
     return out
 
 

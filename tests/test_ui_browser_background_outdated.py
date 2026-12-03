@@ -23,7 +23,7 @@ def test_settings_says_the_background_process_runs_an_older_version_and_gives_on
         open_app(page, ui)
         open_settings(page)
         expect(page.locator("#bg-outdated")).to_have_text(
-            "On, but still running the older version 0.1.15 (installed: 0.1.16). To restart it, open a terminal and run: mdpipeline schedule background restart")
+            "On, but still running the older version 0.1.15 (installed: 0.1.16).")
         shot(page, "settings-background-older-version")
 
 

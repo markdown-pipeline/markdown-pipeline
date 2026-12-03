@@ -197,14 +197,14 @@ def test_a_sync_is_not_slowed_by_a_stuck_network(brain, folder_pipeline, sharing
 
 
 # --- MD-161 AC2: a locked vault is the person's to unlock, not a failure the reliability numbers should count ---------
-def _locked_result():
+def _locked_result(trigger="cli"):
     from types import SimpleNamespace
 
-    return SimpleNamespace(dry_run=False, result="error", category="vault-locked", plan=None, trigger="schedule", duration_ms=5,
+    return SimpleNamespace(dry_run=False, result="error", category="vault-locked", plan=None, trigger=trigger, duration_ms=5,
                            counts=lambda: {}, approved=False)
 
 
-def test_a_locked_vault_is_not_reported_as_sync_failed(sharing):
+def test_a_locked_vault_is_not_reported_as_sync_failed(sharing):       # a person's own run; a scheduled one: MD-193
     usage_hooks.sync_finished(_locked_result(), Pipeline.new("p", ["/a"]))
     assert queued("sync_failed") == []
 

@@ -30,7 +30,8 @@ class SourceEntry:
 
     ``relpath`` is the display path under the source (it feeds ``{relpath}``, ``{dir}``, ``{name}`` and may change over time);
     ``identity`` is the stable id of the item (default: ``relpath``) and is what ownership, names and provenance follow.
-    ``created`` (epoch seconds) is the date the source carries (it wins over the first-seen date for ``{date}``). ``version`` is an
+    ``status="hold"`` (MD-260, R-F1) is a filter's answer for a file that does not match it now: it is not synced, but a copy already
+    recorded for it is kept as it is, never deleted, updated or renamed; ``reason`` is then a reason code. ``created`` (epoch seconds) is the date the source carries (it wins over the first-seen date for ``{date}``). ``version`` is an
     opaque change marker: when it equals the one recorded for the file, the content is not fetched. ``provenance`` holds extra
     provenance keys of the connector. ``content`` is the bytes or a callable that fetches them (used instead of ``abs_path``)."""
 
@@ -38,7 +39,7 @@ class SourceEntry:
     abs_path: str
     mtime: float
     size: int
-    status: Literal["candidate", "skip"] = "candidate"
+    status: Literal["candidate", "skip", "hold"] = "candidate"
     reason: str = ""
     identity: str = ""
     created: float | None = None
@@ -46,6 +47,7 @@ class SourceEntry:
     provenance: dict = field(default_factory=dict)
     content: "bytes | Callable[[], bytes] | None" = None
     warnings: int = 0
+    facts: dict = field(default_factory=dict)      # MD-262: what a filter may match on (a Jira issue's status, status category, priority); never written out
 
     def __post_init__(self) -> None:
         if not self.identity:

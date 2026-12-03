@@ -178,7 +178,7 @@ class Checker:
             self.api.repo(self.repo + "-does-not-exist-xyz")
             out.append("a missing repository did not raise")
         except TargetError as exc:
-            if "Not found" not in str(exc):
+            if exc.category != "app-not-installed":
                 out.append(f"a missing repository gave: {exc}")
         try:
             GitHubApi("ghp_notarealtoken0000").user()

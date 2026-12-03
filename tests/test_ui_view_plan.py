@@ -194,5 +194,5 @@ def test_a_rejected_jira_token_is_a_problem_and_never_deletes(brain, jira, monke
     assert status == 200 and res["preview"]["counts"]["delete"] == 0
     assert res["sources"]["jira"]["ok"] is False and "rejected" in res["sources"]["jira"]["message"].lower()
     [problem] = res["problems"]
-    assert problem["kind"] == "source" and problem["category"] == "auth" and "Jira rejected the token" == problem["title"]
+    assert problem["kind"] == "source" and problem["category"] == "auth" and "Jira rejected your API token" == problem["title"]
     assert "ATATT-WRONG" not in str(res)

@@ -50,7 +50,7 @@ def _source_problem(source: Source | None, group: dict) -> dict:
         from .uiactivity import _connector_error
 
         c = _connector_error(source, {"error": group["error"], "category": group.get("category") or "error"})
-        return {"kind": "source", "label": group["label"], "category": c["category"], "title": c["kind_title"], "message": c["error"], "next_step": c["next_step"]}
+        return {"kind": "source", "label": group["label"], "category": c["category"], "title": c["kind_title"], "message": c["error"], "next_step": c["next_step"], "link": c["link"]}
     if group.get("category") == "source-missing":        # MD-136: a folder that is gone is a "Needs you" notice, not an error
         return {"kind": "source_missing", "label": group["label"], "path": group.get("path", ""), "category": "source-missing",
                 "title": "Source folder not found", "message": group["error"], "next_step": ""}

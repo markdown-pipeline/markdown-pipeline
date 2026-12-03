@@ -117,7 +117,7 @@ function toastForResult(name, r) {
   switch (r.result) {
     case "ok": return `${name} synced: ${resultSummary(r)}`;
     case "conflicts": return `${name} synced with ${plural(r.counts.conflicts, "conflict")}: see Activity`;
-    case "blocked": return `${name} blocked by the guard: approve or cancel it in Activity`;
+    case "blocked": return `${name}: waiting for your OK. This sync would change many files. Review and approve it in Activity`;
     case "busy": return `${name}: another sync is running, try again in a moment`;
     case "skipped: paused": return `${name} is paused: nothing was synced`;
     case "error": return `${name} finished with an error: see Activity`;
@@ -328,6 +328,7 @@ function destLine(d) {
 
 function errLine(p) {
   if (p.status !== "error" || !p.summary || p.needs_you) return "";      // a missing source is the calm "Needs you" card, not a red line
+  if (p.row_action) return `<div class="errline">${esc(p.row_action === "Sign in again" ? "Your GitHub sign-in expired or was revoked." : p.summary)} <span class="safe">Nothing it owns was deleted.</span> <span>Use ${esc(p.row_action)} above.</span></div>`;      // MD-255 (MM-203): the card's button, not a command
   if (p.sources.some((s) => s.type === "jira")) return `<div class="errline">${esc(p.summary)} <span class="safe">Nothing it owns was deleted.</span> <span>See <a href="#" data-act="go" data-screen="activity">Activity</a> for the next step.</span></div>`;
   return `<div class="errline">${esc(p.summary)} <span class="safe">Nothing it owns was deleted.</span> <span>Fix the path in <a href="#" data-act="edit" data-name="${esc(p.name)}">Edit</a> or restore the folder, then Sync now.</span></div>`;
 }
@@ -655,6 +656,7 @@ async function watchBackgroundStart() {
 }
 
 async function doSync(name) {
+  if (S.tokenReplaced) delete S.tokenReplaced[name];
   S.syncingNow.add(name); S.busy = true; render();
   const r = await api("POST", `/api/pipelines/${encodeURIComponent(name)}/sync`);
   S.syncingNow.delete(name); S.busy = false;
@@ -805,8 +807,8 @@ function viewPlanHtml(v, row) {
   const stamp = ` · planned at <b id="planned-at">${esc(fmtTime(pl.planned_at))}</b>${v.planLoading ? " · updating…" : ""}`;
   const problems = pl.problems.map((x) => x.kind === "target" && x.category === "sign-in-expired"
     ? (((v.data && v.data.needs_you) || []).some((n) => n.kind === "target") ? "" : `<div class="banner warn" role="status" data-problem="target">▲ <b>${esc(x.title)}</b> ${esc(x.message)} <span class="safe">Nothing was written or deleted.</span> ${reauthHtml(v.name)}</div>`)
-    : x.kind === "source_missing" ? (((v.data && v.data.needs_you) || []).some((n) => n.kind === "source_missing" && n.label === x.label) ? "" : missingSourceHtml(v.name, x.label, x.path, "plan-need")) : `<div class="banner err" role="alert" data-problem="${esc(x.kind)}">✕ <b>${esc(x.title)}</b> ${esc(x.message)} ${esc(x.next_step)}
-    <a href="#" data-act="go" data-screen="activity">Open Activity</a></div>`).join("");
+    : x.kind === "source_missing" ? (((v.data && v.data.needs_you) || []).some((n) => n.kind === "source_missing" && n.label === x.label) ? "" : missingSourceHtml(v.name, x.label, x.path, "plan-need")) : `<div class="banner err" role="alert" data-problem="${esc(x.kind)}">✕ <b>${esc(x.title)}</b> ${esc(x.message)} ${fixHtml(x)}
+    ${x.category === "auth" ? replaceTokenBtn(v.name, x.label) : ""} <a href="#" data-act="go" data-screen="activity">Open Activity</a></div>`).join("");
   const pv = pl.preview, counts = pv.counts, groups = pv.groups, guard = pv.guard;
   if (pl.target_error) return head(stamp) + problems + `<div class="pempty">The plan needs to read the target. Nothing was written or deleted.</div>`;
   const btn = (k, label) => `<button data-act="vfilter" data-k="${k}" aria-pressed="${v.filter === k}"><b>${k === "all" ? counts.all : counts[k]}</b> ${label}</button>`;
@@ -814,8 +816,8 @@ function viewPlanHtml(v, row) {
   const del = counts.delete, upd = counts.update;
   const blockedNow = row && row.status === "blocked" && row.pending_approval;
   const banners = `
-    ${blockedNow ? `<div class="banner warn" data-banner="blocked">▲ The last sync stopped at the guard and waits for your decision. Approve or cancel it in <a href="#" data-act="go" data-screen="activity">Activity (Needs you)</a>.</div>` : ""}
-    ${guard && guard.blocked ? `<div class="banner warn" data-banner="guard">▲ The next sync would ${del ? `delete ${del}` : ""}${del && upd ? " and " : ""}${upd ? `overwrite ${upd}` : ""} of ${guard.total} files (${guard.percent}%). It will stop at the guard and ask for approval in <a href="#" data-act="go" data-screen="activity">Activity (Needs you)</a>.</div>` : ""}
+    ${blockedNow ? `<div class="banner warn" data-banner="blocked">▲ Waiting for your OK. The last sync would change many files. Review and approve it in <a href="#" data-act="go" data-screen="activity">Activity (Needs you)</a>.</div>` : ""}
+    ${guard && guard.blocked ? `<div class="banner warn" data-banner="guard">▲ The next sync would ${del ? `delete ${del}` : ""}${del && upd ? " and " : ""}${upd ? `overwrite ${upd}` : ""} of ${guard.total} files (${guard.percent}%). It will wait for your OK in <a href="#" data-act="go" data-screen="activity">Activity (Needs you)</a>.</div>` : ""}
     ${pv.rename_note ? `<div class="banner warn">▲ ${plural(counts.rename, "file")} will be renamed (old path → new path is in the Target column). ${esc(pv.rename_note)}</div>` : ""}
     ${counts.conflict ? `<div class="banner warn">▲ ${plural(counts.conflict, "conflict")} will be skipped and reported, never overwritten.</div>` : ""}`;
   const table = groups.length
@@ -855,9 +857,9 @@ function needSummary(n) {
   const name = n.pipeline;
   const go = `<button class="btn sm" data-act="view-activity" data-name="${esc(name)}">Handle in Activity</button>`;
   if (n.kind === "source_missing") return missingSourceHtml(name, n.label, n.path);
-  if (n.kind === "guard") return `<div class="vneed warn" data-need="guard">▲ <b>Sync blocked by the guard:</b> it would delete or overwrite ${n.count} of ${n.total} files (${n.percent}%). Approve or cancel it in Activity. ${go}</div>`;
+  if (n.kind === "guard") return `<div class="vneed warn" data-need="guard">▲ <b>Waiting for your OK.</b> This sync would delete or overwrite ${n.count} of ${n.total} files (${n.percent}%). Review and approve it in Activity. ${go}</div>`;
   if (n.kind === "conflicts") return `<div class="vneed warn" data-need="conflicts">▲ <b>${plural(n.items.length, "conflict")} skipped</b> (nothing was overwritten): ${n.items.slice(0, 3).map((c) => `<code>${esc(c.path)}</code>`).join(", ")}${n.items.length > 3 ? ", …" : ""} ${go}</div>`;
-  if (n.kind === "error") return `<div class="vneed err" data-need="error">✕ <b>${esc(n.title)}</b> ${[...(n.connectors || []).map((c) => `${esc(c.error)} ${esc(c.next_step)}`), ...(n.folders || []).map((f) => `Source ${esc(f.label)} was not found or is unreadable.`), ...(n.file_errors || []).map((f) => `${esc(f.path)}: ${esc(f.error)}`)].join(" ")} <span class="safe">Nothing it owns was deleted.</span> ${go}</div>`;
+  if (n.kind === "error") return `<div class="vneed err" data-need="error">✕ <b>${esc(n.title)}</b> ${[...(n.connectors || []).map((c) => `${esc(c.error)} ${fixHtml(c)}`), ...(n.folders || []).map((f) => `Source ${esc(f.label)} was not found or is unreadable.`), ...(n.file_errors || []).map((f) => `${esc(f.path)}: ${esc(f.error)}`)].join(" ")} <span class="safe">Nothing it owns was deleted.</span> ${go}</div>`;
   if (n.kind === "target" && n.category === "sign-in-expired") return `<div class="vneed warn" data-need="target">▲ <b>${esc(n.title)}</b> ${esc(n.message)} <span class="safe">Nothing was written or deleted.</span> ${reauthHtml(name)} ${go}</div>`;
   if (n.kind === "target") return `<div class="vneed err" data-need="target">✕ <b>${esc(n.title)}</b> ${esc(n.message)} ${esc(n.next_step)} <button class="btn sm" data-act="view-edit" data-name="${esc(name)}">Open the target in Edit</button> ${go}</div>`;
   if (n.kind === "clone") return `<div class="vneed err" data-need="clone">✕ <b>${esc(n.title)}</b> ${esc(n.reason)} ${esc(n.next_step)} ${go}</div>`;
@@ -953,13 +955,13 @@ function renderView() {
       <section class="card vcfg" aria-label="Configuration"><h2>Configuration</h2><dl>
         ${dl("State", c.paused ? "Paused: every trigger (UI, CLI, MCP) skips it until resumed" : "Active")}
         ${dl("Sources", `<ul class="vsrcs">${c.sources.map(viewSource).join("")}</ul>`, "v-sources")}
-        ${dl("Where the files land", viewDest(c.destination), "v-dest")}
-        ${dl("Target path", `<span class="mono">${esc(c.target)}</span>`)}
+        ${dl("Where the files go", viewDest(c.destination), "v-dest")}
+        ${dl("Folder structure", `<span class="mono">${esc(c.target)}</span>`)}
         ${dl("File names", viewPolicyText(c.name_policy))}
         ${dl("Include", `<span class="mono">${c.include.map(esc).join("<br>") || "—"}</span>`)}
         ${dl("Exclude", `<span class="mono">${c.exclude.map(esc).join("<br>") || "—"}</span>`)}
         ${dl("When a source file is deleted", c.on_source_delete === "keep" ? "keep the copy" : "delete the copy")}
-        ${dl("Big-change guard", `${esc(c.guard.threshold_percent)}% of the files (at least ${esc(c.guard.min_files)} files)`)}
+        ${dl("Ask me first on big changes", `${esc(c.guard.threshold_percent)}% of the files (at least ${esc(c.guard.min_files)} files)`)}
       </dl></section>
       <section class="card preview" id="view-plan" aria-labelledby="vp-h"></section>
       <section class="card preview" id="view-runs" aria-labelledby="vr-h">${viewRunsHtml(v.data, c.name)}</section>
@@ -1125,12 +1127,12 @@ function renderDest() {
       <label class="tf"><span>Vault passphrase</span><input type="password" id="d-pass" data-bind="dest-pass" autocomplete="off"></label>
       <button type="button" class="btn sm" data-act="vault-unlock">Unlock</button></div>` : "";
   const kind = `<div class="radios" role="radiogroup" aria-labelledby="l-dest">
-      <label><input type="radio" name="dk" data-bind="dest-kind" value="folder" ${gh ? "" : "checked"} ${saved ? "disabled" : ""}> Folder</label>
-      <label><input type="radio" name="dk" data-bind="dest-kind" value="github" ${gh ? "checked" : ""} ${saved ? "disabled" : ""}> GitHub repository</label></div>`;
+      <label><input type="radio" name="dk" data-bind="dest-kind" value="folder" ${gh ? "" : "checked"} ${saved ? "disabled" : ""}> A folder on this computer</label>
+      <label><input type="radio" name="dk" data-bind="dest-kind" value="github" ${gh ? "checked" : ""} ${saved ? "disabled" : ""}> Your team's GitHub repo</label></div>`;
   const f = (key, label, hint, value, ph, extra = "", after = "") => `<label class="tf"><span>${label}</span><span class="fr-pathrow"><input type="text" id="d-${key}" data-bind="dest-${key}" value="${esc(value)}" placeholder="${esc(ph || "")}" spellcheck="false" autocomplete="off" ${extra}>${after}</span><small class="muted">${hint}</small></label>`;
   let body;
   if (!gh) {
-    body = f("dir", "Target folder", `The folder your files go to. Inside it, files follow "Where the files go" below. Leave empty to use your output folder (${esc(S.state ? S.state.brain.path : "")}).`, x.dir, "empty = your output folder", saved ? "readonly" : "", saved ? "" : browseButton("d-dir", "output", "a folder to write to"));
+    body = f("dir", "Target folder", `The folder your files go to. Inside it, files follow "Folder structure" below. Leave empty to use your output folder (${esc(S.state ? S.state.brain.path : "")}).`, x.dir, "empty = your output folder", saved ? "readonly" : "", saved ? "" : browseButton("d-dir", "output", "a folder to write to"));
   } else {
     const authRadios = `<div class="radios" role="radiogroup" aria-label="How to authenticate">
         <label><input type="radio" name="da" data-bind="dest-auth" value="sign-in" ${x.auth === "sign-in" ? "checked" : ""} ${saved ? "disabled" : ""}> Sign in with GitHub</label>
@@ -1164,8 +1166,8 @@ async function openEditor(name, returnTo) {
   const d = r.data.draft, e = newDraft();
   e.editing = name; e.name = d.name; e.nameTouched = true; e.returnTo = returnTo || null;
   e.sources = d.sources.map((s) => (s.type === "jira"
-    ? { type: "jira", label: s.label, site: s.site, jql: s.jql, email_ref: s.email_ref, token_ref: s.token_ref, path: "", lblTouched: true, orig: s.label, enabled: s.enabled !== false }
-    : { type: "folder", path: s.path, label: s.label, lblTouched: true, orig: s.label, enabled: s.enabled !== false }));
+    ? { type: "jira", label: s.label, site: s.site, jql: s.jql, email_ref: s.email_ref, token_ref: s.token_ref, path: "", lblTouched: true, orig: s.label, enabled: s.enabled !== false, filters: { ...(s.filters || {}) } }
+    : { type: "folder", path: s.path, label: s.label, lblTouched: true, orig: s.label, enabled: s.enabled !== false, filters: { ...(s.filters || {}) } }));
   e.target = d.target; e.include = d.include.join("\n"); e.exclude = d.exclude.join("\n");
   e.namePolicy = d.name_policy || "original"; e.namePattern = d.name_pattern || "";
   e.onDelete = d.on_source_delete; e.guard = d.guard_threshold_percent; e.guardMin = d.guard_min_files;
@@ -1183,13 +1185,14 @@ function editorDraft() {
     name: e.name, target: e.target, name_policy: e.namePolicy, name_pattern: e.namePattern, include: e.include, exclude: e.exclude, on_source_delete: e.onDelete,
     guard_threshold_percent: Number(e.guard) || DEFAULTS.guard, guard_min_files: Number(e.guardMin) || 5,
     sources: e.sources.map((s) => (s.type === "jira"
-      ? { type: "jira", label: s.label, site: s.site, jql: s.jql, email_ref: s.email_ref, token_ref: s.token_ref, email: s.email || "", token: s.token || "", pending: s.pending || "", enabled: s.enabled !== false }
-      : { path: s.path, label: s.label, enabled: s.enabled !== false })),
+      ? { type: "jira", label: s.label, site: s.site, jql: s.jql, email_ref: s.email_ref, token_ref: s.token_ref, email: s.email || "", token: s.token || "", pending: s.pending || "", enabled: s.enabled !== false, filters: { ...(s.filters || {}) }, preset_used: !!s.presetUsed }
+      : { path: s.path, label: s.label, enabled: s.enabled !== false, filters: { ...(s.filters || {}) }, preset_used: !!s.presetUsed })),
   };
 }
 
 let previewTimer;
 function schedulePreview(delay = 250) {
+  if (S.ed) S.ed.stale = true;                      // MD-263: with a filter set, Save waits for the preview of what is on screen
   clearTimeout(previewTimer);
   previewTimer = setTimeout(runPreview, delay);
 }
@@ -1206,8 +1209,16 @@ async function runPreview() {
     ...e.sources.map((s) => (s.type !== "jira" && s.path.trim() ? api("POST", "/api/folder-check", { path: s.path }) : Promise.resolve(null))),
   ]);
   if (S.ed !== e || e.seq !== seq) return; // a newer request superseded this one
-  e.loading = false;
+  e.loading = false; e.stale = false;
   e.pv = pv.ok ? pv.data : null;
+  const fsum = e.pv && e.pv.preview && e.pv.preview.filters;
+  if (!e.sources.some((x) => filterCount(x))) e.fpTracked = false;
+  else if (fsum && fsum.length && !e.fpTracked) {                  // once per time the preview of a filter is looked at, never on each refresh; buckets only
+    e.fpTracked = true;
+    const sum = (k) => fsum.reduce((a, x) => a + (x[k] || 0), 0);
+    track("filter_preview_viewed", { source_type: e.sources.filter((x) => filterCount(x)).every((x) => x.type === "jira") ? "jira" : "folder", matches_bucket: bucketOf(sum("matches")),
+      held_bucket: bucketOf(sum("filtered_out") + sum("kept") + sum("waiting_to_settle") + sum("new_only_pending")) });
+  }
   const shown = e.pv && e.pv.preview && e.pv.preview.counts;
   if (shown && shown.all > 0 && !e.dryTracked) { e.dryTracked = true; track("dry_run_viewed", { items_bucket: bucketOf(shown.all), would_delete_bucket: bucketOf(shown.deleted || 0) }); }
   e.checks = {};
@@ -1247,29 +1258,30 @@ function renderEditor() {
         <div class="field" id="w-name"><label for="f-name">Name</label>
           <input type="text" id="f-name" data-bind="name" value="${esc(e.name)}" spellcheck="false" autocomplete="off" ${e.editing ? "readonly" : ""}>
           <div id="m-name"></div></div>
-        <div class="field" id="w-dest"><span class="lbl" id="l-dest">Where the files land</span>
+        <div class="field" id="w-dest"><span class="lbl" id="l-dest">Where the files go</span>
           <div id="dest-box"></div><div id="m-dest"></div></div>
-        <div class="field" id="w-target"><label for="f-template">Where the files go <span class="muted small">(optional; empty = the root of the output folder)</span></label>
+        <div class="field" id="w-target"><label for="f-template">Folder structure <span class="muted small">(optional) How files are arranged inside the folder or repo above. Empty keeps each file's own subfolders, starting at the top.</span></label>
           <input type="text" id="f-template" data-bind="target" value="${esc(e.target)}" placeholder="e.g. raw/{relpath}" spellcheck="false" autocomplete="off">
           <div class="chips" aria-label="Insert variable">${VARS.map(([v, d]) => `<button type="button" class="chip" title="${esc(d)}" data-act="chip" data-var="${esc(v)}">${esc(v)}</button>`).join("")}</div>
           <div id="m-target"></div><div class="example" id="ex"></div></div>
         <div class="field" id="w-name_policy"><label for="f-policy">File names</label>
           <select id="f-policy" data-bind="namePolicy">${NAME_POLICIES.map(([v, d]) => `<option value="${esc(v)}" ${e.namePolicy === v ? "selected" : ""}>${esc(d)}</option>`).join("")}</select>
           <input type="text" id="f-pattern" data-bind="namePattern" value="${esc(e.namePattern)}" placeholder="{date}_{slug}" spellcheck="false" autocomplete="off" ${e.namePolicy === "custom" ? "" : "hidden"} aria-label="Custom file-name pattern">
-          <div class="hint">Only the file name changes; folders come from the target path. Variables: {date} {slug} {name} {source} {pipeline}. Changing it on a pipeline that already has files renames them (shown in the plan).</div>
+          <div class="hint">Only the file name changes; folders come from Folder structure. Variables: {date} {slug} {name} {source} {pipeline}. Changing it on a pipeline that already has files renames them (shown in the plan).</div>
           <div id="m-name_policy"></div></div>
         <div class="field" id="w-include"><label for="f-include">Include <span class="muted small">(one glob per line)</span></label>
-          <textarea id="f-include" data-bind="include" rows="2" spellcheck="false">${esc(e.include)}</textarea>
-          <div id="m-include"></div></div>
+          <textarea id="f-include" data-bind="include" rows="2" spellcheck="false" placeholder="e.g. notes/ and docs/ only">${esc(e.include)}</textarea>
+          <div class="hint">Leave empty to bring in everything.</div><div id="m-include"></div></div>
         <div class="field"><label for="f-exclude">Exclude</label>
-          <textarea id="f-exclude" data-bind="exclude" rows="4" spellcheck="false">${esc(e.exclude)}</textarea></div>
+          <textarea id="f-exclude" data-bind="exclude" rows="4" spellcheck="false" placeholder="e.g. skip drafts/ and archive/">${esc(e.exclude)}</textarea>
+          <div class="hint">Leave empty to bring in everything.</div></div>
         <div class="field"><span class="lbl" id="l-del">When a source file is deleted</span>
           <div class="radios" role="radiogroup" aria-labelledby="l-del">
             <label><input type="radio" name="od" data-bind="onDelete" value="delete" ${e.onDelete === "delete" ? "checked" : ""}> delete</label>
             <label><input type="radio" name="od" data-bind="onDelete" value="keep" ${e.onDelete === "keep" ? "checked" : ""}> keep</label></div>
           <div class="hint" id="h-del"></div></div>
         <details class="adv"><summary>Advanced</summary>
-          <div class="field"><label for="f-guard">Big-change guard</label>
+          <div class="field"><label for="f-guard">Ask me first on big changes</label>
             <div class="guardin"><input type="number" id="f-guard" data-bind="guard" min="1" max="100" value="${esc(e.guard)}"> <span>%</span></div>
             <div class="hint">Stop and ask for approval if a sync would delete or overwrite more than this share of the pipeline's files, across all its folders (and at least ${esc(e.guardMin)} files).</div></div>
         </details>
@@ -1283,6 +1295,7 @@ function renderEditor() {
 }
 
 function jiraCredentials(s, i) {
+  const replacing = !!S.ed && S.ed.replaceLabel && S.ed.replaceLabel === s.orig;       // MD-254: opened by Replace token
   const vaulted = (r) => (r || "").startsWith("vault:");
   const legacy = (s.email_ref && !vaulted(s.email_ref)) || (s.token_ref && !vaulted(s.token_ref));
   const saved = !!(s.email_ref || s.token_ref);
@@ -1291,7 +1304,7 @@ function jiraCredentials(s, i) {
   const note = legacy ? `<div class="msg warn" role="status">▲ <span>This source still reads its credentials from <code>${esc([s.email_ref, s.token_ref].filter(Boolean).join(", "))}</code> (an older setup). It keeps working; Activity → Needs you offers to move them into the app vault. You can also type new ones here.</span></div>`
     : saved ? `<div class="msg ok" role="status">✓ <span>Email and API token are kept in the app vault (never shown). Type a new value only to replace it.</span></div>` : "";
   return `${note}${field("email", "email", saved ? "New email (optional)" : "Atlassian email", "your Atlassian account email; kept in the app vault", "you@company.com", false)}
-      ${field("token", "password", saved ? "New API token (optional)" : "API token", "Create one at https://id.atlassian.com/manage-profile/security/api-tokens. It goes once to this local app, is checked against Jira and kept in the app vault on this computer; it is never shown again.", checked ? "checked: not shown again" : "typing is hidden", checked)}`;
+      ${field("token", "password", replacing ? "New API token" : saved ? "New API token (optional)" : "API token", "Create one at https://id.atlassian.com/manage-profile/security/api-tokens. It goes once to this local app, is checked against Jira and kept in the app vault on this computer; it is never shown again.", checked ? "checked: not shown again" : "typing is hidden", checked)}`;
 }
 
 function srcSwitch(s, i) {
@@ -1357,7 +1370,7 @@ function jiraRow(s, i, e) {
       ${jiraPicker(s, i)}
       ${jiraCredentials(s, i)}
       <div class="row-acts"><button type="button" class="btn sm" data-act="jira-test" data-i="${i}" ${s.testing ? "disabled" : ""}>Test connection</button></div>
-      <div class="m" id="m-src${i}">${result}</div></div>`;
+      <div class="m" id="m-src${i}">${result}</div>${narrowHtml(s, i)}</div>`;
 }
 
 function renderSourceRows() {
@@ -1368,7 +1381,92 @@ function renderSourceRows() {
       <input type="text" id="l-src${i}" data-bind="src-label" data-i="${i}" aria-label="Folder ${i + 1} label" value="${esc(s.label)}" placeholder="label" spellcheck="false" autocomplete="off">
       <button type="button" class="btn ghost rm" data-act="remove-source" data-i="${i}" aria-label="Remove folder ${i + 1}" title="Remove folder">✕</button>
       <div class="m swrow">${srcSwitch(s, i)}${browseButton("f-src" + i, "source", "folder " + (i + 1))}</div>
-      <div class="m" id="m-src${i}"></div></div>`).join("");
+      <div class="m" id="m-src${i}"></div>${narrowHtml(s, i)}</div>`).join("");
+}
+
+/* ---------------------------------------------------------------- "Narrow what this source brings in" (MD-263, MP-50, MWD-20): folder sources.
+   Presets fill the pickers; the pickers are the one source of truth (s.filters, as the API saves them); the active conditions are shown as chips. */
+const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+const FILTER_PRESETS = [
+  ["settled", "Skip notes still being edited (10 min)", () => ({ settled_minutes: 10 })],
+  ["new", "Only notes added from now on", () => ({ new_only: true })],
+  ["recent", "Only changed in the last 30 days", () => ({ modified_after: daysAgo(30) })],
+];
+const JIRA_CATEGORIES = ["To Do", "In Progress", "Done"], JIRA_PRIORITIES = ["Highest", "High", "Medium", "Low", "Lowest"];
+const JIRA_PRESETS = [
+  ["open", "Only what's still open", () => ({ status_category: ["To Do", "In Progress"] })],
+  ["finished", "Only finished work", () => ({ status_category: ["Done"] })],
+  ["high", "Only high priority", () => ({ priority: ["Highest", "High"] })],
+];
+const presetsOf = (s) => (s.type === "jira" ? JIRA_PRESETS : FILTER_PRESETS);
+function activeFilters(s) {
+  const f = s.filters || {}, out = {};
+  if (s.type === "jira") {
+    for (const k of ["status_category", "status", "priority"]) if (Array.isArray(f[k]) && f[k].length) out[k] = f[k];
+    return out;
+  }
+  if (f.settled_minutes !== undefined && f.settled_minutes !== "") out.settled_minutes = f.settled_minutes;
+  if (f.modified_after) out.modified_after = f.modified_after;
+  if (f.new_only === true) out.new_only = true;
+  return out;
+}
+const filterCount = (s) => Object.keys(activeFilters(s)).length;
+const sameFilters = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+const jiraStatusClause = (jql) => /\b(status|statuscategory|resolution)\b\s*(=|!=|in\b|not\b|was\b|changed\b|is\b)/i.test(jql || "");
+const JIRA_LABEL = { status_category: "Status category", status: "Status", priority: "Priority" };
+const filterSentence = (k, v) => (JIRA_LABEL[k] ? `${JIRA_LABEL[k]}: ${v.join(", ")}` : k === "settled_minutes" ? `Skip notes edited in the last ${v} min` : k === "modified_after" ? `Only changed on or after ${v}` : "Only notes added from now on");
+
+function narrowPickers(s, i, f) {
+  if (s.type === "jira") {
+    const box = (key, val) => `<label class="inl"><input type="checkbox" data-bind="f-jlist" data-i="${i}" data-key="${key}" data-val="${esc(val)}" ${(f[key] || []).includes(val) ? "checked" : ""}> ${esc(val)}</label>`;
+    return `<div class="npick">
+        <div class="hint">An issue is brought in only if it fits every group below. Within a group, matching any one is enough.</div>
+        <fieldset><legend>Status category</legend>${JIRA_CATEGORIES.map((v) => box("status_category", v)).join(" ")}</fieldset>
+        <label class="inl">Or pick statuses by name <input type="text" id="n-status${i}" data-bind="f-jstatus" data-i="${i}" value="${esc((f.status || []).join(", "))}" placeholder="e.g. Closed, Resolved" aria-label="Status names, separated by commas" spellcheck="false"></label>
+        <fieldset><legend>Priority</legend>${JIRA_PRIORITIES.map((v) => box("priority", v)).join(" ")}</fieldset>
+        <div class="hint">Conditions in your query decide what belongs to this source. Filters here only narrow what is brought in. They never remove files already in your output folder.</div>
+        ${jiraStatusClause(s.jql) ? `<div class="msg warn" role="status">▲ <span>If your query says "status = Closed", an issue that reopens is removed from your output folder. Use a condition above to keep it.</span></div>` : ""}
+      </div>`;
+  }
+  return `<div class="npick">
+        <label><input type="checkbox" data-bind="f-settled-on" data-i="${i}" ${"settled_minutes" in f ? "checked" : ""}> Skip notes still being edited</label>
+        <label class="inl">if changed in the last <input type="number" id="n-min${i}" data-bind="f-settled-min" data-i="${i}" min="1" max="1440" value="${esc(f.settled_minutes === undefined ? "" : f.settled_minutes)}" aria-label="Minutes without a change" ${"settled_minutes" in f ? "" : "disabled"}> minutes</label>
+        <div class="hint">A note edited in that time waits for the next sync.</div>
+        <label class="inl">Only changed on or after <input type="date" id="n-after${i}" data-bind="f-after" data-i="${i}" value="${esc(f.modified_after || "")}" aria-label="Only changed on or after"></label>
+        <label><input type="checkbox" data-bind="f-new" data-i="${i}" ${f.new_only === true ? "checked" : ""}> Only notes added from now on</label>
+        <div class="hint">Updates to notes you already have won't sync while this is on.</div>
+      </div>`;
+}
+function narrowHtml(s, i) {
+  const active = activeFilters(s), n = Object.keys(active).length, open = !!s.narrowOpen;
+  const presets = presetsOf(s);
+  const chosen = presets.find(([, , f]) => n && sameFilters(f(), active));
+  const radios = presets.map(([id, label]) => `<label><input type="radio" name="np${i}" data-bind="f-preset" data-i="${i}" value="${id}" ${chosen && chosen[0] === id ? "checked" : ""}> ${esc(label)}</label>`).join("");
+  const chips = Object.entries(active).map(([k, v]) => `<span class="fchip">${esc(filterSentence(k, v))} <button type="button" class="btn ghost sm" data-act="narrow-remove" data-i="${i}" data-key="${k}" aria-label="Remove: ${esc(filterSentence(k, v))}">✕</button></span>`).join("");
+  const f = s.filters || {};
+  return `<div class="narrow" id="n-src${i}">
+    <button type="button" class="narrowbtn" id="n-open${i}" data-act="narrow-toggle" data-i="${i}" aria-expanded="${open}" aria-controls="n-body${i}"><span aria-hidden="true">${open ? "▾" : "▸"}</span> Narrow what this source brings in<span class="muted small">${n ? ` · ${plural(n, "condition")} on` : " · optional"}</span></button>
+    <div class="hint">Bring in less than everything. You see the effect first.</div>
+    <div class="nbody" id="n-body${i}" ${open ? "" : "hidden"}>
+      <div class="radios" role="radiogroup" aria-label="Start from a preset">${radios}</div>
+      ${n && !chosen ? `<div class="custom muted small">Customised</div>` : ""}
+      ${narrowPickers(s, i, f)}
+      <div class="active" id="n-active${i}">Active: ${chips || `<span class="muted">none</span>`}${n ? ` <button type="button" class="btn ghost sm" data-act="narrow-clear" data-i="${i}">Clear all</button>` : ""}</div>
+      <div class="m" id="n-err${i}"></div>
+    </div></div>`;
+}
+function renderNarrow(i) {
+  const s = S.ed.sources[i], box = $("n-src" + i);
+  if (!box) return;
+  const had = document.activeElement && box.contains(document.activeElement) ? document.activeElement.id : "";
+  box.outerHTML = narrowHtml(s, i);
+  if (had && $(had)) $(had).focus();
+  renderEditorLive();
+}
+function setFilters(i, next) {
+  const e = S.ed, s = e.sources[i];
+  s.filters = next; e.filterTouched = true; s.narrowOpen = true;
+  renderNarrow(i); schedulePreview(0);
 }
 
 function msgHtml(cls, sym, text) {
@@ -1414,6 +1512,8 @@ function renderEditorLive() {
     else if (check && check.is_dir) parts.push(msgHtml("ok", "✓", `Folder found · ${check.md_files} .md files`));
     if (lblErr.length) parts.push(msgHtml("err", "✕", lblErr[0].message));
     setMsg("src" + i, parts.join(""), pathErr.length || lblErr.length);
+    const nerr = $("n-err" + i);
+    if (nerr) nerr.innerHTML = errors.filter((x) => x.field === `sources[${i}].filters`).map((x) => msgHtml("err", "✕", x.message)).join("");
   });
   const srcBox = $("m-sources");
   if (srcBox) {
@@ -1425,7 +1525,7 @@ function renderEditorLive() {
     rmBox.innerHTML = e.removed.map((x, k) => {
       const n = x.owned || 0;
       return `<div class="removed">
-        <div>Removed <b>${esc(x.label)}</b> <code>${esc(x.path)}</code>: its ${plural(n, "file")} ${x.del ? "will be deleted on Save (through the guard)." : "are kept in your output folder; this pipeline no longer updates them (reported in Activity)."}</div>
+        <div>Removed <b>${esc(x.label)}</b> <code>${esc(x.path)}</code>: its ${plural(n, "file")} ${x.del ? "will be deleted on Save (if that is many files, it waits for your OK first)." : "are kept in your output folder; this pipeline no longer updates them (reported in Activity)."}</div>
         <label><input type="checkbox" data-bind="removed-del" data-k="${k}" ${x.del ? "checked" : ""}> Also delete its ${plural(n, "file")} from your output folder</label></div>`;
     }).join("");
   }
@@ -1437,14 +1537,20 @@ function renderEditorLive() {
     ex.innerHTML = example && !first("target") ? `e.g. ${esc(example.source)}<br>→ ${esc(example.target)}` : "";
   }
   const blocking = errors.length;
-  const canSave = v ? v.can_save : false, canSync = v ? v.can_save_and_sync : false;
+  const filtersOn = e.sources.some((x) => filterCount(x) > 0);
+  const fsums = (pv && pv.preview && pv.preview.filters) || [];
+  const zero = fsums.some((x) => x.zero_match);
+  const previewWait = filtersOn && !e.blocked && (e.loading || e.stale);               // MD-263: a filter is saved only after its preview
+  const previewFailed = filtersOn && !e.loading && !e.stale && !(pv && pv.preview);
+  const canSave = (v ? v.can_save : false) && !previewWait && !previewFailed, canSync = (v ? v.can_save_and_sync : false) && !previewWait && !previewFailed;
   const acts = $("acts");
   if (acts) {
     acts.innerHTML = `<button type="button" class="btn ghost" data-act="editor-cancel">Cancel</button>
       ${e.editing ? `<button type="button" class="btn danger" data-rm="start" data-name="${esc(e.editing)}">Remove pipeline</button>` : ""}
-      <button type="button" class="btn" data-act="save" ${!canSave || e.saving ? "disabled" : ""}>${e.changing ? "Move and save" : "Save"}</button>
+      <button type="button" class="btn" data-act="save" ${!canSave || e.saving ? "disabled" : ""}>${e.changing ? "Move and save" : zero ? "Save anyway" : "Save"}</button>
       <button type="button" class="btn primary" data-act="save-sync" ${!canSync || e.saving ? "disabled" : ""}>${e.changing ? "Move, save &amp; sync" : "Save &amp; sync"}</button>
-      ${blocking ? `<div class="why">Fix ${plural(blocking, "field")} above to save.</div>` : v && !canSync ? `<div class="why" style="color:var(--warn)">Nothing to sync yet.</div>` : ""}
+      ${blocking ? `<div class="why">Fix ${plural(blocking, "field")} above to save.</div>` : previewFailed ? `<div class="why" role="alert" style="color:var(--warn)">▲ Couldn't count. Nothing is deleted. <button type="button" class="btn sm" data-act="preview-retry">Try again</button></div>` : previewWait ? `<div class="why muted" role="status">Updating the preview…</div>` : v && !canSync ? `<div class="why" style="color:var(--warn)">Nothing to sync yet.</div>` : ""}
+      ${filtersOn || e.filterTouched ? `<div class="nodel muted small" style="flex-basis:100%">Saving a filter never deletes files you already have.</div>` : ""}
       ${e.blocked ? blockedConfirm(e.blocked) : ""}
       ${e.serverErrors ? `<div class="why">${e.serverErrors.map(esc).join("<br>")}</div>` : ""}`;
   }
@@ -1465,7 +1571,7 @@ function planRows(groups, filter) {
       const rows = g.items.slice().sort((a, b) => OP_ORDER[a.op] - OP_ORDER[b.op]).filter((x) => filter === "all" || x.op === filter);
       const gc = Object.entries(g.counts).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(" · ");
       let head;
-      if (g.removed) head = `<tr class="grp"><td colspan="3"><b>${esc(g.label)}</b> · removed from this pipeline: ${g.delete ? "its files will be deleted (guarded)" : "its files are kept and become unowned"}<span class="gc">${esc(gc)}</span></td></tr>`;
+      if (g.removed) head = `<tr class="grp"><td colspan="3"><b>${esc(g.label)}</b> · removed from this pipeline: ${g.delete ? "its files will be deleted (if that is many files, it waits for your OK first)" : "its files are kept and become unowned"}<span class="gc">${esc(gc)}</span></td></tr>`;
       else if (g.status === "off") head = `<tr class="grp off"><td colspan="3"><b>${esc(g.label)}</b> · Off: not read; its files are kept and never deleted<span class="gc">${esc(gc)}</span></td></tr>`;
       else if (g.status !== "ok" && g.category === "source-missing") head = `<tr class="grp warn"><td colspan="3"><b>${esc(g.label || "folder")}</b> <span class="mono">${esc(g.path)}</span> · ▲ Folder not found. Nothing was deleted; its files are kept.<span class="gc">${esc(gc)}</span></td></tr>`;
       else if (g.status !== "ok") head = `<tr class="grp bad"><td colspan="3"><b>${esc(g.label || "folder")}</b> <span class="mono">${esc(g.path)}</span> · ✕ ${esc(g.error)} Nothing it owns will be deleted.<span class="gc">${esc(gc)}</span></td></tr>`;
@@ -1474,6 +1580,11 @@ function planRows(groups, filter) {
   }).join("");
 }
 
+function filterSummaryHtml(list) {
+  return (list || []).map((x) => x.zero_match
+    ? `<div class="banner warn fsum" role="status">▲ ${x.lines.map(esc).join("<br>")}</div>`
+    : `<div class="banner fsum" role="status"><b>${esc(x.label)}</b><ul>${x.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>`).join("");
+}
 function renderPreview() {
   const e = S.ed, pv = e.pv, box = $("pv");
   if (!box) return;
@@ -1501,9 +1612,10 @@ function renderPreview() {
       ${ch ? `<div class="banner ${ch.differing.length || ch.missing.length ? "warn" : "ok"}" id="change-note">Moving from ${esc(ch.from)} to ${esc(ch.to)}: ${plural(ch.owned_files, "owned file")}, ${ch.owned_files - ch.missing.length - ch.differing.length} already there with the same bytes, ${ch.missing.length} missing (the next sync creates them), ${ch.differing.length} differ (conflicts, never overwritten). ${esc(ch.stays_behind_text)}</div>` : ""}
       ${preview.rename_note ? `<div class="banner warn">▲ ${plural(counts.rename, "file")} will be renamed (old path → new path is in the Target column). ${esc(preview.rename_note)}</div>` : ""}
       ${collisionErr ? `<div class="banner err">✕ ${esc(collisionErr.message)} Add {source} to the target path. Save is blocked.</div>` : ""}
-      ${guard && guard.blocked ? `<div class="banner warn">▲ This would ${del ? `delete ${del}` : ""}${del && upd ? " and " : ""}${upd ? `overwrite ${upd}` : ""} of ${guard.total} files (${guard.percent}%). The sync will stop at the guard and ask for approval in Activity.</div>` : ""}
+      ${guard && guard.blocked ? `<div class="banner warn">▲ This would ${del ? `delete ${del}` : ""}${del && upd ? " and " : ""}${upd ? `overwrite ${upd}` : ""} of ${guard.total} files (${guard.percent}%). The sync will wait for your OK in Activity.</div>` : ""}
       ${counts.conflict ? `<div class="banner warn">▲ ${plural(counts.conflict, "conflict")} will be skipped and reported, never overwritten.</div>` : ""}
       ${v.warnings.find((w) => w.code === "no-files") ? `<div class="banner warn">▲ 0 files match these rules. Nothing would be synced.</div>` : ""}
+      ${filterSummaryHtml(preview.filters)}
       <div class="tablewrap"><table><thead><tr><th style="width:92px">Status</th><th>Source (relative to its folder)</th><th>Target</th></tr></thead><tbody>${body}</tbody></table></div>`;
   }
   const pills = counts && !templateErr && groups.length
@@ -1540,6 +1652,7 @@ async function saveEditor(andSync, approve) {
     const d = r.data;
     toast(d.sync ? `${e.name} saved. ${toastForResult(e.name, d.sync)}` : d.sync_skipped ? `${e.name} saved. ${d.sync_skipped}` : `${e.name} saved`);
     const back = e.returnTo;
+    if (e.replaceToken) { S.tokenReplaced = { ...(S.tokenReplaced || {}), [e.name]: true }; S.ed = null; return go("activity"); }
     S.ed = null; S.screen = "home";
     if (back) return openView(back);
     await refresh();
@@ -1559,24 +1672,42 @@ function conflictExplain(c, pipeline) {
   }
   return c.type === "a"
     ? `A file you wrote by hand is already at this path. The pipeline will never touch it. To sync the source file, move or rename yours, or change the target path, then <a href="#" data-act="sync-from-activity" data-name="${esc(pipeline)}">Sync now</a>.`
-    : `${c.source_path ? `Source: <code>${esc(c.source_path)}</code>. ` : ""}${sentence(c.reason || "Edited in your output folder since the last sync")} Force replaces your edits in the output folder with the source version.`;
+    : `${c.source_path ? `Source: <code>${esc(c.source_path)}</code>. ` : ""}${sentence(c.reason || "Edited in your output folder since the last sync")} Force replaces your edits in the output folder with the source version. If you do nothing, your edit stays as it is, and the sync skips this file.`;
 }
+
+/* MD-254 (MM-203): the fix sentence of a rejected Jira token, its token-page phrase a link. The text is escaped first, then the phrase is linked. */
+function fixHtml(c) {
+  const t = esc(c.next_step);
+  if (!c.link) return t;
+  const phrase = esc(c.link.text);
+  return t.replace(phrase, `<a href="${esc(c.link.url)}" target="_blank" rel="noopener noreferrer">${phrase}</a>`);
+}
+const authSource = (connectors) => (connectors || []).find((c) => c.category === "auth");
+const replaceTokenBtn = (name, label) => `<button class="btn sm primary" data-act="replace-token" data-name="${esc(name)}" data-label="${esc(label)}">Replace token</button>`;
 
 function needsCards(items) {
   const brainPath = S.state.brain.path;
   return items.map((n, idx) => {
     if (n.kind === "source_missing") return `<article class="card ecard">${missingSourceHtml(n.pipeline, n.label, n.path)}</article>`;
     if (n.kind === "error") {
-      const connectors = (n.connectors || []).map((c) => `<p>Source <b>${esc(c.label)}</b> (Jira <code>${esc(c.site)}</code>): ${esc(c.error)} <span class="safe">Nothing it owns was deleted.</span></p><p class="muted small">${esc(c.next_step)}</p>`).join("");
+      const connectors = (n.connectors || []).map((c) => `<p>Source <b>${esc(c.label)}</b> (Jira <code>${esc(c.site)}</code>): ${esc(c.error)} <span class="safe">Nothing it owns was deleted.</span></p><p class="muted small">${fixHtml(c)}</p>`).join("");
       const folders = n.folders.length
         ? `<p>${n.folders.map((f) => `Source <b>${esc(f.label)}</b> (<code>${esc(f.path)}</code>) was not found or is unreadable.`).join(" ")}
             <span class="safe">Nothing ${n.total_folders > 1 ? "it owns " : ""}was deleted${n.kept_files ? `: ${plural(n.kept_files, "file")} kept in your output folder; this pipeline no longer updates them` : ""}.</span>
             ${n.other_labels.length && n.folders.length < n.total_folders ? ` The other folder${n.other_labels.length > 1 ? "s" : ""} (${esc(n.other_labels.join(", "))}) synced normally: ${esc(n.other_synced)}.` : ""}</p>
            <p class="muted small">Restore or remount the folder, or fix its path in Edit, then Sync now. You can also save other changes meanwhile. Removing the folder from the pipeline keeps its files in your output folder; this pipeline no longer updates them, unless you choose to delete them.</p>`
         : n.file_errors.length ? `<p>${n.file_errors.map((f) => `<code>${esc(f.path)}</code>: ${esc(f.error)}`).join("<br>")}</p><p>${plural(n.file_errors.length, "file")} skipped${n.files_written ? `; the other ${plural(n.files_written, "file")} ${n.files_written === 1 ? "was" : "were"} written` : ""}. <span class="safe">Nothing was deleted.</span></p><p class="muted small">${esc(n.file_errors_next_step)}</p>` : "";
+      const auth = authSource(n.connectors), onlyAuth = auth && !n.folders.length && !n.file_errors.length && n.connectors.length === 1;
+      if (onlyAuth && (S.tokenReplaced || {})[n.pipeline]) {       // the new token was checked and saved; the old error is stale until the next sync
+        return `<article class="card ecard" data-card="token-replaced"><h3>✓ ${esc(n.pipeline)}: Jira accepted the new token</h3>
+          <p>Jira accepted the new token. Sync now to bring this pipeline up to date.</p>
+          <div class="row-acts"><button class="btn sm primary" data-act="sync" data-name="${esc(n.pipeline)}">Sync now</button></div></article>`;
+      }
+      const acts = onlyAuth ? `${replaceTokenBtn(n.pipeline, auth.label)}<button class="btn sm" data-act="sync" data-name="${esc(n.pipeline)}">Sync now</button>`   // MD-254: exactly two actions; Edit stays on the pipeline row
+        : `<button class="btn sm" data-act="edit" data-name="${esc(n.pipeline)}">Edit pipeline</button><button class="btn sm" data-act="sync" data-name="${esc(n.pipeline)}">Sync now</button>`;
       return `<article class="card ecard"><h3>✕ ${esc(n.pipeline)}: ${esc(n.title)} <span class="meta">triggered by ${esc(n.trigger.toUpperCase())} · ${esc(ago(n.ts))}</span></h3>
         ${connectors}${folders}
-        <div class="row-acts"><button class="btn sm" data-act="edit" data-name="${esc(n.pipeline)}">Edit pipeline</button><button class="btn sm" data-act="sync" data-name="${esc(n.pipeline)}">Sync now</button></div></article>`;
+        <div class="row-acts">${acts}</div></article>`;
     }
     if (n.kind === "target") {
       return `<article class="card ecard"><h3>✕ ${esc(n.pipeline)}: ${esc(n.title)} <span class="meta">triggered by ${esc(n.trigger.toUpperCase())} · ${esc(ago(n.ts))}</span></h3>
@@ -1606,8 +1737,8 @@ function needsCards(items) {
     }
     if (n.kind === "guard") {
       return `<article class="card gcard" aria-labelledby="g${idx}">
-        <h3 id="g${idx}">■ ${esc(n.pipeline)}: sync blocked by the guard <span class="meta">${n.trigger ? `triggered by ${esc(n.trigger.toUpperCase())} · ${esc(ago(n.ts))}` : ""}</span></h3>
-        <p class="big">This sync would <strong>delete or overwrite ${n.count} of ${n.total} files (${n.percent}%)</strong>${n.will_create.length ? ` and create ${n.will_create.length}` : ""}. Guard threshold: ${n.threshold}%.</p>
+        <h3 id="g${idx}">■ ${esc(n.pipeline)}: waiting for your OK <span class="meta">${n.trigger ? `triggered by ${esc(n.trigger.toUpperCase())} · ${esc(ago(n.ts))}` : ""}</span></h3>
+        <p class="big">This sync would <strong>delete or overwrite ${n.count} of ${n.total} files (${n.percent}%)</strong>${n.will_create.length ? ` and create ${n.will_create.length}` : ""}. Review and approve it, or cancel. (It asks above ${n.threshold}% of the files.)</p>
         <div class="lists">
           <div class="lst"><h4 style="color:var(--danger)">Will delete (${n.will_delete.length})${n.will_update.length ? ` · overwrite (${n.will_update.length})` : ""}</h4>${n.will_delete.map((f) => `<div>${esc(f)}</div>`).join("")}${n.will_update.map((f) => `<div>~ ${esc(f)}</div>`).join("")}</div>
           <div class="lst"><h4 style="color:var(--ok)">Will create (${n.will_create.length})</h4>${n.will_create.map((f) => `<div>${esc(f)}</div>`).join("") || '<div class="muted">none</div>'}</div>
@@ -1780,10 +1911,38 @@ function renderBackgroundSettings() {
     <p>Keep syncing when this window is closed ${S.state && S.state.os === "windows" ? "(starts when you sign in to Windows)" : "(starts when you log in to your desktop)"}. How often each pipeline syncs is set on Home.</p>
     <div class="seg" role="group" aria-label="Background sync">${btn(true, "On")}${btn(false, "Off")}</div>
     ${bg.enabled && bg.not_running && !bg.running ? notRunningNotice("settings") : ""}
-    <p class="usage-status" role="status">${bg.enabled ? (bg.running ? (bg.restarting ? `<span id="bg-restarting">${esc(`On, and restarting on version ${bg.installed_version}. A sync in progress finishes first.`)}</span>` : bg.outdated ? `<span id="bg-outdated">${esc(`On, but still running ${bg.version && bg.version !== "unknown" ? `the older version ${bg.version}` : "an older version"} (installed: ${bg.installed_version}). To restart it, open a terminal and run: ${CLI} schedule background restart`)}</span>` : "On, and running now.") : "On, but not running right now. Opening the app or running any mdpipeline command starts it again.") : "Off. Nothing syncs by itself. Use Sync now, or turn this on."}</p>
+    <p class="usage-status" role="status">${bg.enabled ? (bg.running ? (bg.restarting ? `<span id="bg-restarting">${esc(`On, and restarting on version ${bg.installed_version}. A sync in progress finishes first.`)}</span>` : bg.outdated ? `<span id="bg-outdated">${esc(`On, but still running ${bg.version && bg.version !== "unknown" ? `the older version ${bg.version}` : "an older version"} (installed: ${bg.installed_version}).`)}</span> ${restartControl()}` : "On, and running now.") : "On, but not running right now. Opening the app or running any mdpipeline command starts it again.") : "Off. Nothing syncs by itself. Use Sync now, or turn this on."}</p>
     ${bg.enabled && bg.linger_hint && bg.linger_text ? `${noteLinger("settings")}<p class="small" id="bg-linger">${lingerHtml(bg.linger_text)}</p>` : ""}
     ${bg.enabled && bg.no_login_start && bg.no_login_start_text ? `<p class="small" id="bg-no-login-start">${esc(bg.no_login_start_text)}</p>` : ""}
+    ${bg.enabled && bg.running && bg.outdated && !bg.restarting ? `<p class="small muted">In a terminal: <code>${CLI} schedule background restart</code></p>` : ""}
     <p class="small muted">In a terminal: <code>${CLI} schedule background off</code></p></section>`;
+}
+
+/* MD-255 (MM-203): "Restart it" follows the Start it pattern (MD-162): disabled with progress, then "On, and running now." or one plain next step and "Try again". */
+function restartControl() {
+  if (S.bgRestart === "restarting") return `<span class="muted small" id="bg-restart-progress" role="status">Restarting… <button class="btn sm" disabled>Restarting…</button></span>`;
+  if (S.bgRestart === "failed") return `<span class="muted small" id="bg-restart-failed" role="alert">Background sync didn't restart. Try again, or run the command below in a terminal.
+    <button class="btn sm" data-act="bg-restart">Try again</button></span>`;
+  return `<button class="btn sm" data-act="bg-restart">Restart it</button>`;
+}
+async function restartBackground() {
+  if (S.bgRestart === "restarting") return;
+  S.bgRestart = "restarting"; render();
+  const r = await api("POST", "/api/background/restart");
+  if (!r.ok || r.data.result === "could-not-stop") { S.bgRestart = "failed"; return render(); }
+  S.state.background = r.data;
+  const wait = window.__bgStartWaitMs || 30000, began = Date.now();
+  while (Date.now() - began < wait) {
+    const st = await api("GET", "/api/state");
+    if (st.ok) {
+      S.state = st.data;
+      const bg = st.data.background;
+      if (bg.running && !bg.outdated && !bg.restarting) { S.bgRestart = null; toast("Background sync is running"); return render(); }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  }
+  S.bgRestart = "failed";
+  render();
 }
 
 async function usageChoose(choice) {
@@ -1817,6 +1976,7 @@ document.addEventListener("click", async (ev) => {
   switch (act) {
     case "usage-choose": return usageChoose(el.dataset.choice);
     case "bg-set": return setBackground(el.dataset.on === "true");
+    case "bg-restart": return restartBackground();
     case "bg-off": await setBackground(false); return focusSoon("main h1");
     case "update-copy": return copy(el.dataset.cmd, "command");
     case "update-hide": { const r = await api("POST", "/api/update-notice/hide", {}); if (r.ok) { S.state.update_notice = null; render(); } return undefined; }
@@ -1825,6 +1985,10 @@ document.addEventListener("click", async (ev) => {
     case "bg-change": { const r = await api("POST", "/api/background/ack", {}); if (r.ok) S.state.background = r.data; render(); return focusSoon("select[data-schedule]"); }
     case "usage-reset": { const r = await api("POST", "/api/usage/reset-id", {}); if (r.ok) { S.usage = r.data; render(); toast("New install ID"); } return undefined; }
     case "go": return go(el.dataset.screen);
+    case "narrow-toggle": { const x = S.ed.sources[Number(el.dataset.i)]; x.narrowOpen = !x.narrowOpen; return renderNarrow(Number(el.dataset.i)); }
+    case "narrow-remove": { const i = Number(el.dataset.i), next = { ...S.ed.sources[i].filters }; delete next[el.dataset.key]; return setFilters(i, next); }
+    case "narrow-clear": S.ed.sources[Number(el.dataset.i)].presetUsed = false; return setFilters(Number(el.dataset.i), {});
+    case "preview-retry": return schedulePreview(0);
     case "view-activity": return go("activity", name);
     case "act-clear": return go("activity");
     case "mcptab": S.mcpTab = el.dataset.tab; return render();
@@ -1846,6 +2010,8 @@ document.addEventListener("click", async (ev) => {
     case "msrc-save": return saveMissingSource(name, el.dataset.label);
     case "msrc-remove": return removeMissingSource(name, el.dataset.label);
     case "view-edit": return openEditor(name, name);
+    case "replace-token": { await openEditor(name); if (!S.ed) return undefined; S.ed.replaceLabel = el.dataset.label; S.ed.replaceToken = true; renderSourceRows();
+      const i = S.ed.sources.findIndex((x) => x.orig === el.dataset.label); const f = $("j-token" + (i < 0 ? 0 : i)); if (f) f.focus(); return undefined; }
     case "editor-cancel": return S.ed && S.ed.returnTo ? openView(S.ed.returnTo) : go("home");
     case "sync": return doSync(name);
     case "sync-from-activity": await doSync(name); return go("home");
@@ -1998,6 +2164,15 @@ document.addEventListener("input", (ev) => {
   else if (bind === "exclude") e.exclude = el.value;
   else if (bind === "guard") e.guard = el.value;
   else if (bind === "namePattern") e.namePattern = el.value;
+  else if (bind === "f-settled-min") {
+    const i = Number(el.dataset.i), v = el.value.trim();
+    S.ed.sources[i].filters = { ...S.ed.sources[i].filters, settled_minutes: /^\d+$/.test(v) ? Number(v) : v };
+    S.ed.filterTouched = true; renderNarrow(i);
+  } else if (bind === "f-after") {
+    const i = Number(el.dataset.i), next = { ...S.ed.sources[i].filters };
+    if (el.value) next.modified_after = el.value; else delete next.modified_after;
+    S.ed.sources[i].filters = next; S.ed.filterTouched = true; renderNarrow(i);
+  } else if (bind.startsWith("f-")) return undefined;          // checkboxes and presets act on "change"
   else if (bind.startsWith("app-")) { S.appForm[bind.slice(4)] = el.value; return undefined; }
   else if (bind.startsWith("dest-")) {
     const x = e.dest, k = bind.slice(5);
@@ -2026,6 +2201,7 @@ document.addEventListener("input", (ev) => {
     }
     if (["site", "email"].includes(k) || (k === "jql" && !s.proj)) s.pending = null;          // a changed site or email must be tested again
     const m = $("m-src" + el.dataset.i); if (m) m.innerHTML = "";
+    if (k === "jql" && $("n-src" + el.dataset.i)) renderNarrow(Number(el.dataset.i));          // the "status in your query" note follows what is typed
     if (k === "token") return undefined;                                // typing a token never triggers a preview
   }
   schedulePreview();
@@ -2039,6 +2215,32 @@ document.addEventListener("change", (ev) => {
     if (el.checked) p.ticked[el.dataset.key] = true; else delete p.ticked[el.dataset.key];
     if (el.checked && s.jql.trim() && s.jql !== s.builtJql && !p.replace) { p.replace = true; return renderSourceRows(); }     // their own query wins until they say so
     return jiraApplyPicks(s);
+  }
+  if (bind === "f-preset") {
+    const i = Number(el.dataset.i), preset = presetsOf(S.ed.sources[i]).find(([id]) => id === el.value);
+    S.ed.sources[i].presetUsed = true;
+    return setFilters(i, preset[2]());
+  }
+  if (bind === "f-jlist") {
+    const i = Number(el.dataset.i), key = el.dataset.key, next = { ...S.ed.sources[i].filters }, now = new Set(next[key] || []);
+    if (el.checked) now.add(el.dataset.val); else now.delete(el.dataset.val);
+    if (now.size) next[key] = [...now]; else delete next[key];
+    return setFilters(i, next);
+  }
+  if (bind === "f-jstatus") {
+    const i = Number(el.dataset.i), next = { ...S.ed.sources[i].filters }, names = el.value.split(",").map((x) => x.trim()).filter(Boolean);
+    if (names.length) next.status = names; else delete next.status;
+    return setFilters(i, next);
+  }
+  if (bind === "f-settled-on") {
+    const i = Number(el.dataset.i), next = { ...S.ed.sources[i].filters };
+    if (el.checked) next.settled_minutes = 10; else delete next.settled_minutes;
+    return setFilters(i, next);
+  }
+  if (bind === "f-new") {
+    const i = Number(el.dataset.i), next = { ...S.ed.sources[i].filters };
+    if (el.checked) next.new_only = true; else delete next.new_only;
+    return setFilters(i, next);
   }
   if (bind === "src-enabled") { S.ed.sources[Number(el.dataset.i)].enabled = el.checked; renderSourceRows(); renderEditorLive(); return schedulePreview(0); }
   if (bind === "dest-branch-pick") {

@@ -514,3 +514,16 @@ main h1[tabindex="-1"]:focus{outline:none}
 .fr-cardact .btn{font-weight:600}
 .fr-write{overflow-wrap:anywhere}
 .fmwarn{grid-column:1/-1;margin-top:6px;padding:8px 10px;border-radius:6px;background:var(--warn-bg);color:var(--warn);font-size:13px;line-height:1.45}
+
+/* MD-263: "Narrow what this source brings in" */
+.srcrow .narrow{grid-column:1/-1;margin-top:2px}
+.narrowbtn{background:none;border:0;padding:4px 0;font:inherit;font-weight:600;color:var(--accent);cursor:pointer;min-height:32px}
+.narrowbtn .muted{font-weight:400}
+.nbody{display:grid;gap:8px;padding:8px 0 4px 12px;border-left:2px solid var(--line)}
+.nbody[hidden]{display:none}
+.npick{display:grid;gap:6px}
+.npick .inl input[type=number]{width:72px}
+.fchip{display:inline-flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:14px;padding:0 4px 0 10px;margin-right:4px;font-size:13px}
+.fchip .btn{padding:0 6px;min-height:28px}
+.fsum ul{margin:4px 0 0;padding-left:18px}
+.nodel{margin-top:4px}

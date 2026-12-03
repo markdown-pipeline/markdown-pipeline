@@ -170,12 +170,13 @@ def test_the_controls_are_comfortable_targets_and_the_select_has_an_accessible_n
     notices.check(one)
     with running_ui(one) as ui:
         open_app(page, ui)
-        sel = page.locator('select[data-schedule="acme"]')
-        expect(sel).to_be_visible()          # wait for the render: bounding_box() is None until the element is laid out
-        assert sel.evaluate("e => e.getBoundingClientRect().height") >= 40          # evaluate waits for the element itself; bounding_box() was None when a redraw replaced it (MD-220)
+        # MD-257: a redraw replaces the nodes, and a replaced (detached) node measures 0 high. Wait on the page for the live node to have its box, then assert the 40 px minimum on it.
+        page.wait_for_function("sel => { const e = document.querySelector(sel); return !!e && e.getBoundingClientRect().height > 0 }", arg='select[data-schedule="acme"]')
+        assert page.evaluate("sel => document.querySelector(sel).getBoundingClientRect().height", 'select[data-schedule="acme"]') >= 40
         try_now = page.locator('[data-notice="sync_failed"]').get_by_role("button", name="Try now")
         expect(try_now).to_be_visible()
-        assert try_now.evaluate("e => e.getBoundingClientRect().height") >= 40
+        page.wait_for_function("""() => { const b = [...document.querySelectorAll('[data-notice="sync_failed"] button')].find(x => x.textContent.includes('Try now')); return !!b && b.getBoundingClientRect().height > 0 }""")
+        assert page.evaluate("""() => [...document.querySelectorAll('[data-notice="sync_failed"] button')].find(x => x.textContent.includes('Try now')).getBoundingClientRect().height""") >= 40
         assert page.get_by_role("combobox", name="Sync automatically (acme)").count() == 1
 
 

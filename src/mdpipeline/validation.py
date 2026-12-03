@@ -78,13 +78,23 @@ def validate_pipeline(brain: Brain, config: Config, pipeline: Pipeline, editing:
     if pipeline.on_source_delete not in ON_DELETE_VALUES:
         err("bad-policy", f"on_source_delete must be 'delete' or 'keep', not {pipeline.on_source_delete!r}.", "on_source_delete")
     if not (0 <= pipeline.guard_threshold_percent <= 100) or pipeline.guard_min_files < 0:
-        err("bad-guard", "Guard threshold must be between 0 and 100 percent and the minimum file count must not be negative.", "guard")
+        err("bad-guard", "The big-change limit must be between 0 and 100 percent and the minimum file count must not be negative.", "guard")
     for message in check_name_policy(pipeline.name_policy, pipeline.name_pattern):
         err("bad-name-policy", message, "name_policy")
     if not pipeline.sources:
         err("no-sources", "Add at least one source.", "sources")
     elif not any(s.enabled for s in pipeline.sources):
         err("all-sources-off", "Turn a source on, or pause the pipeline.", "sources")
+
+    # --- filters (MD-261 folders, MD-262 Jira), known keys, sane values
+    from . import filters as folder_filters
+
+    for i, src in enumerate(pipeline.sources):
+        if not src.filters:
+            continue
+        problems = folder_filters.validate(src.filters, src.type) if src.type in ("folder", "jira") else ["Filters work on folder and Jira sources only."]
+        for message in problems:
+            err("bad-filter", f"Source '{src.label}': {message}", f"sources[{i}].filters")
 
     # --- labels
     seen_labels: set[str] = set()

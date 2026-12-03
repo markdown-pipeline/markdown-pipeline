@@ -36,13 +36,18 @@ def windows(monkeypatch):
     monkeypatch.setattr(fsretry, "retry_enabled", lambda: True)
 
 
+@pytest.fixture
+def linux(monkeypatch):
+    monkeypatch.setattr(fsretry, "retry_enabled", lambda: False)
+
+
 def test_a_read_refused_for_a_moment_on_windows_is_retried_and_sees_the_stored_choice(windows, monkeypatch):
     UsageStore().set_consent("share")
     calls = refuse_reads(monkeypatch, times=2)
     assert UsageStore().consent == "share" and calls["n"] == 3
 
 
-def test_a_read_refused_on_linux_is_not_retried_and_behaves_as_before(monkeypatch):
+def test_a_read_refused_on_linux_is_not_retried_and_behaves_as_before(linux, monkeypatch):
     UsageStore().set_consent("share")
     calls = refuse_reads(monkeypatch, times=1)
     assert UsageStore().consent != "share" and calls["n"] == 1

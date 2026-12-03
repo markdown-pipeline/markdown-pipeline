@@ -293,10 +293,11 @@ def update_ok(monkeypatch):
     monkeypatch.setattr(lifecycle, "update_command", lambda method: ["uv", "tool", "upgrade", "mdpipeline"])
     monkeypatch.setattr(lifecycle, "run_command", lambda command: 0)
     ran = []
+    versions = ["0.1.15", "0.1.16"]                         # MD-209: asked before the upgrade and after it; the update only claims one when they differ
 
     def fake_run(argv, **kw):
-        if "-c" in argv:                                    # the new interpreter, asked which version it is
-            return subprocess.CompletedProcess(argv, 0, stdout="0.1.16\n")
+        if "-c" in argv:                                    # an interpreter, asked which version it is
+            return subprocess.CompletedProcess(argv, 0, stdout=f"{versions.pop(0) if versions else '0.1.16'}\n")
         ran.append(argv)
         return subprocess.CompletedProcess(argv, 0)
 
@@ -325,9 +326,9 @@ def test_a_failed_update_does_not_touch_the_background_process(monkeypatch, caps
     monkeypatch.setattr(lifecycle, "update_command", lambda method: ["uv", "tool", "upgrade", "mdpipeline"])
     monkeypatch.setattr(lifecycle, "run_command", lambda command: 1)
     ran = []
-    monkeypatch.setattr(subprocess, "run", lambda argv, **kw: ran.append(argv))
+    monkeypatch.setattr(subprocess, "run", lambda argv, **kw: ran.append(argv) or subprocess.CompletedProcess(argv, 0, stdout="0.1.15\n"))
     code, _, err = run_cli(capsys, "update")
-    assert code != 0 and ran == [] and "not updated" in err
+    assert code != 0 and [a for a in ran if "-c" not in a] == [] and "not updated" in err
 
 
 @pytest.mark.windows_unsupported("on Windows `update` hands the work to a detached PowerShell helper (MD-183), tested in test_windows_update_helper.py; this test is the POSIX run-it-inline path")

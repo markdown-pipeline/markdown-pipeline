@@ -46,7 +46,7 @@ def readme() -> str:
     return README
 
 
-@pytest.mark.parametrize("topic", ["## Concepts", "- **Target:**", "- **Vault:**", "destination:", "Change target...", "Where the files land", "--jira-stdin", "vault import",
+@pytest.mark.parametrize("topic", ["## Concepts", "- **Target:**", "- **Vault:**", "destination:", "Change target...", "Where the files go", "--jira-stdin", "vault import",
                                    "GitHub sign-in pages", "Targets and vault (", "per pipeline"])
 def test_the_rest_of_the_readme_describes_targets_and_the_vault(topic):
     assert topic in README, topic

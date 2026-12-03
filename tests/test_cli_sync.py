@@ -102,7 +102,7 @@ def test_status_shows_last_run_result_counts_conflicts_guard_and_brain_age(brain
     run(capsys, brain, "sync", "pa")
     code, out, _ = run(capsys, brain, "status")
     assert code == 0
-    for text in ("pa", "conflicts", "raw/pa/a/1.md", "guard", "output folder age", "pb", "never"):
+    for text in ("pa", "conflicts", "raw/pa/a/1.md", "big change check", "output folder age", "pb", "never"):
         assert text in out.lower() or text in out
 
 

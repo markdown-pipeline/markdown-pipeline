@@ -1,0 +1,53 @@
+name: Bug report
+description: Something failed or looks wrong
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: "Please don't paste tokens, issue text or file contents. The error message from the app is enough."
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: "Run `mdpipeline --version` and paste the result."
+      placeholder: "0.1.27"
+    validations:
+      required: true
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: How did you install it?
+      options:
+        - install.sh
+        - pip
+        - uvx
+        - MCP Registry
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - WSL 2
+        - macOS
+        - Other
+  - type: dropdown
+    id: source_type
+    attributes:
+      label: Source type
+      options:
+        - Jira
+        - Folder
+        - None yet
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Error message shown
+      placeholder: "Remove names and any token before pasting."
+      render: text

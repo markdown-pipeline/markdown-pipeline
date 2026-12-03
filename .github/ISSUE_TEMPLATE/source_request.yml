@@ -1,0 +1,19 @@
+name: Source request
+description: Ask for another tool to be read as Markdown
+title: "[Source] "
+body:
+  - type: markdown
+    attributes:
+      value: "Please don't paste tokens, issue text or file contents. The error message from the app is enough."
+  - type: input
+    id: tool
+    attributes:
+      label: Which tool?
+    validations:
+      required: true
+  - type: textarea
+    id: job
+    attributes:
+      label: What would you do with it?
+    validations:
+      required: true

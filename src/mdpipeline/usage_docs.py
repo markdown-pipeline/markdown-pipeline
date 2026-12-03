@@ -18,7 +18,7 @@ GROUPS: list[tuple[str, tuple[str, ...]]] = [
         "agent_snippet_copied", "agent_read", "first_agent_read", "sync_completed", "sync_failed", "front_matter_warning", "guard_triggered", "guard_resolved",
         "view_mode_opened", "activity_viewed", "item_reason_viewed")),
     ("C. Expansion", ("source_added", "source_toggled", "source_removed", "pipeline_created")),
-    ("D. Intent", ("source_scope_edited", "jira_project_pick", "folder_pick", "branch_pick")),
+    ("D. Intent", ("source_scope_edited", "filter_added", "filter_removed", "filter_preview_viewed", "filter_saved_zero_match", "jira_project_pick", "folder_pick", "branch_pick")),
     ("E. Product additions (install, agent, schedule, requests, notices)", (
         "install_completed", "agent_connected", "try_started", "try_completed", "schedule_changed", "source_requested", "feedback_answered", "feedback_shown",
         "notice_shown", "notice_hidden", "update_notice_shown", "update_notice_acted", "notice_acted", "app_updated", "background_started", "background_self_healed")),

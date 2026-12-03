@@ -21,3 +21,46 @@ def test_removal_texts_say_the_files_are_kept_and_no_longer_updated():
 
 def test_mcp_card_says_what_the_agent_can_and_cannot_do():
     assert ("Lets your agent search, read and list your files and run a sync. It cannot change your sources or approve a blocked sync.") in JS
+
+
+# MD-160 / MM-124: one name per setting in the pipeline editor.
+def _count(s: str) -> int:
+    return JS.count(s)
+
+
+def test_editor_destination_field_is_where_the_files_go():
+    assert 'id="l-dest">Where the files go</span>' in JS
+
+
+def test_where_the_files_land_never_comes_back_in_the_editor():
+    assert "Where the files land" not in JS
+
+
+def test_where_the_files_go_labels_only_the_destination_field():
+    assert 'for="f-template">Where the files go' not in JS
+    assert _count(">Where the files go<") == 1
+
+
+def test_template_field_is_folder_structure_with_marketing_hint():
+    assert 'for="f-template">Folder structure' in JS
+    assert ("(optional) How files are arranged inside the folder or repo above. "
+            "Empty keeps each file's own subfolders, starting at the top.") in JS
+    assert "Folder layout inside your output folder" not in JS
+
+
+def test_target_folder_hint_and_name_policy_hint_use_the_new_name():
+    assert 'files follow "Folder structure" below.' in JS
+    assert "folders come from Folder structure." in JS
+    assert 'files follow "Where the files go"' not in JS
+    assert "folders come from the target path" not in JS
+
+
+def test_destination_radios_match_the_first_run_words():
+    assert "A folder on this computer</label>" in JS
+    assert "Your team's GitHub repo</label>" in JS
+
+
+def test_view_mode_uses_the_same_names():
+    assert 'dl("Where the files go", viewDest' in JS
+    assert 'dl("Folder structure"' in JS
+    assert 'dl("Target path"' not in JS

@@ -18,7 +18,8 @@ APPROVED_BRAIN_STRINGS = {
     ("vault.py", ' (in brain "'),
     ("uiremove.py", 'brain "'),
 }
-NOT_UI = {"cli.py", "brain.py", "mcp_server.py", "brainquery.py", "snippets.py", "log.py"}
+NOT_UI = {"cli.py", "brain.py", "mcp_server.py", "brainquery.py", "snippets.py", "log.py",
+          "jira_next_step.py"}      # MD-177: CLI-only text; the printed command carries the CLI's own `--brain` option
 
 
 def python_prose():

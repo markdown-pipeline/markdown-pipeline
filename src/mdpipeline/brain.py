@@ -99,4 +99,6 @@ def find_brain(start: str | Path) -> Brain:
     for candidate in (current, *current.parents):
         if (candidate / CONFIG_DIR_NAME / CONFIG_FILE_NAME).is_file():
             return Brain(candidate)
-    raise BrainError(f"No output folder is set up at or above {current}. Run `mdpipeline init` in the folder where your files go.")
+    raise BrainError(f"Nothing is set up here yet (no output folder in {current} or above it).\n"
+                     "To set up in the app, run: mdpipeline start\n"
+                     "To set up from the command line, run: mdpipeline init in the folder where your files should go.")

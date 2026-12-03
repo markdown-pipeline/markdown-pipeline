@@ -111,3 +111,20 @@ def register_brain(brain) -> None:
                     data["brains"].append(path)
     except OSError:
         return
+
+
+def forget_brain(root) -> bool:
+    """MD-194: stop serving a brain: it leaves the registered list and its runtime bookkeeping goes with it. Touches nothing else (no files, no vault).
+    Matches on the resolved path, so it also works when the folder no longer exists. True if the brain was registered."""
+    target = Path(root).expanduser().resolve()
+    found = False
+    with SchedulerStore().update() as data:
+        keep = []
+        for path in data["brains"]:
+            if Path(path).resolve() == target:
+                found = True
+                data["runtime"].pop(path, None)
+            else:
+                keep.append(path)
+        data["brains"] = keep
+    return found

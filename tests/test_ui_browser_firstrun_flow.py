@@ -201,7 +201,10 @@ def test_the_time_window_buttons_rebuild_the_query_and_recount(page, brain, jira
         page.get_by_role("radio", name="All time").check()
         page.wait_for_timeout(800)
     jqls = [json.loads(b).get("jql") for b in seen]
-    assert "updated >= -30d ORDER BY updated DESC" in jqls and "ORDER BY updated DESC" in jqls
+    from mdpipeline import firstrun
+    from datetime import timedelta
+
+    assert f'updated >= "{(firstrun.today_utc() - timedelta(days=30)).isoformat()}" ORDER BY updated DESC' in jqls and "ORDER BY updated DESC" in jqls
 
 
 def test_zero_issues_disables_continue_and_offers_all_time(page, brain, jira):

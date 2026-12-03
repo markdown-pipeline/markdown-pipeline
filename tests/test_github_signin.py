@@ -260,7 +260,7 @@ def test_an_app_not_installed_on_the_repository_gets_the_install_link(fake):
     spec = GitHubSpec("acme/brain", "vault:x", "main", auth="sign-in")
     with pytest.raises(Exception) as exc:
         check_connection(spec, api_for_tokens(sign_in(fake)))
-    assert "https://github.com/apps/md-pipeline-test/installations/new" in str(exc.value) and "not installed" in str(exc.value).lower()
+    assert "https://github.com/apps/md-pipeline-test/installations/new" in str(exc.value) and "isn't installed" in str(exc.value)
 
 
 def test_an_installation_without_contents_write_is_not_a_writable_target(fake):

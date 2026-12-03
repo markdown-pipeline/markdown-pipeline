@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from typing import Literal
 
-from . import progress
+from . import filters, progress
 from .boundary import check_target_relpath
 from .brain import Brain
 from .config import Pipeline
@@ -35,8 +35,8 @@ from .sources import SourceEntry, SourceScan, scan_source
 from .state import FileRecord, PipelineState, State
 from .template import TemplateError, render_target
 
-Action = Literal["create", "update", "rename", "delete", "keep", "skip", "conflict", "unchanged"]
-COUNT_KEYS = ("created", "updated", "renamed", "deleted", "kept", "skipped", "conflicts", "unchanged", "errors")
+Action = Literal["create", "update", "rename", "delete", "keep", "skip", "hold", "conflict", "unchanged"]
+COUNT_KEYS = ("created", "updated", "renamed", "deleted", "kept", "skipped", "held", "conflicts", "unchanged", "errors")
 NEXT_STEP = ("To let the pipeline own it again: move your copy out of the output folder if it has edits you want to keep (or delete it; "
              "deleting loses any edits made in your output folder), then sync; the copy is recreated from the source.")
 LINKS_NOTE = "Links inside the synced files are not rewritten; update them yourself if needed."
@@ -77,6 +77,8 @@ class PlanItem:
             d["reason"] = self.reason
         if self.conflict_type:
             d["conflict_type"] = self.conflict_type
+        if self.action == "hold" and self.reason in filters.REASON_TEXT:
+            d["reason_text"] = filters.REASON_TEXT[self.reason]
         if self.metadata_only:
             d["metadata_only"] = True
         if self.display:
@@ -92,7 +94,7 @@ def _count(items: list[PlanItem]) -> dict[str, int]:
         if i.error:
             c["errors"] += 1
             continue
-        key = {"create": "created", "update": "updated", "rename": "renamed", "delete": "deleted", "keep": "kept", "skip": "skipped",
+        key = {"create": "created", "update": "updated", "rename": "renamed", "delete": "deleted", "keep": "kept", "skip": "skipped", "hold": "held",
                "conflict": "conflicts", "unchanged": "unchanged"}[i.action]
         c[key] += 1
     return c
@@ -106,6 +108,9 @@ class GroupPlan:
     error: str = ""
     items: list[PlanItem] = field(default_factory=list)
     category: str = ""          # a connector failure category (auth, network, rate-limited, ...) when the source is unreadable
+    filtered: bool = False      # MD-261: the source has filters, so the preview carries a summary for it
+    kind: str = ""              # MD-262: the source type of a filtered source ("jira" words its summary differently)
+    sticky: int = 0             # MD-262: synced Jira issues that no longer match the filter and keep updating (DS-C-1126-1)
 
     def counts(self) -> dict[str, int]:
         return _count(self.items)
@@ -119,6 +124,7 @@ class Plan:
     owned_total: int
     forgotten: list[str] = field(default_factory=list)   # recorded targets already gone from the brain
     warnings: int = 0                                    # conversion warnings reported by connectors (never content)
+    zero_match: list[str] = field(default_factory=list)  # MD-260: sources whose filter holds every item (a preview warning; nothing is deleted)
 
     def items(self) -> list[PlanItem]:
         return [i for g in self.groups for i in g.items]
@@ -164,10 +170,16 @@ class Plan:
         return notes
 
     def to_dict(self) -> dict:
-        return {"pipeline": self.pipeline, "counts": self.counts(), "metadata_only": self.metadata_only, "change_set_id": self.change_set_id,
-                "guard": self.guard.to_dict(), "notes": self.notes, "front_matter_warnings": self.front_matter_warnings,
-                "groups": [{"label": g.label, "path": g.path, "status": g.status, "error": g.error,
+        out = {"pipeline": self.pipeline, "counts": self.counts(), "metadata_only": self.metadata_only, "change_set_id": self.change_set_id,
+               "guard": self.guard.to_dict(), "notes": self.notes, "front_matter_warnings": self.front_matter_warnings,
+               "groups": [{"label": g.label, "path": g.path, "status": g.status, "error": g.error,
                             "counts": g.counts(), "items": [i.to_dict() for i in g.items if i.action != "unchanged"]} for g in self.groups]}
+        if self.zero_match:
+            out["zero_match"] = self.zero_match
+        summaries = [filters.summarize(g) for g in self.groups if g.filtered]
+        if summaries:
+            out["filters"] = summaries
+        return out
 
 
 def _brain_file_hash(brain: Brain, target: str) -> tuple[str, str | None]:
@@ -255,6 +267,10 @@ def plan_pipeline(brain: Brain, pipeline: Pipeline, ps: PipelineState, *, now: f
     source_by_label = {s.label: s for s in pipeline.sources}
     groups = [GroupPlan(s.label, s.path, s.status, s.error, category=s.category) for s in scans]
     group_by_label = {g.label: g for g in groups}
+    for g in groups:
+        src = source_by_label.get(g.label)
+        g.filtered = bool(getattr(src, "filters", None)) and src.type in ("folder", "jira")
+        g.kind = src.type if g.filtered else ""
     produced: set[str] = set()       # targets of present candidate files
     errored: set[tuple[str, str]] = set()   # candidates that failed: their brain copy is never deleted
     claimed: dict[str, str] = {}     # casefolded target -> "label:relpath"
@@ -270,8 +286,25 @@ def plan_pipeline(brain: Brain, pipeline: Pipeline, ps: PipelineState, *, now: f
     names = _assign_names(brain, pipeline, ps, scans, by_identity, others, now, pairs)
     owned = owned_prefixes([*ps.files, *ps.review])     # MD-182 AC2: names the brain already holds are never changed
 
+    for scan in scans:                         # MD-261: a source's filters turn what they do not let through into holds
+        source = source_by_label.get(scan.label)
+        if source is not None and source.type == "folder" and source.filters:
+            filters.apply(scan, source.filters, ps, now)
+        elif source is not None and source.type == "jira" and source.filters:
+            group_by_label[scan.label].sticky = filters.apply_jira(scan, source.filters, ps)      # MD-262
+    # a source where every item is held because it does not match (not merely waiting): the preview warns, and nothing is deleted
+    zero_match = [scan.label for scan in scans if scan.status == "ok" and any(e.status == "hold" for e in scan.entries)
+                  and all(e.status == "hold" and e.reason in (filters.FILTERED_OUT, filters.KEPT) for e in scan.entries if e.status in ("candidate", "hold"))]
     for scan, group in zip(scans, groups):
         for entry in scan.entries:
+            if entry.status == "hold":
+                # MD-260 (R-F1): a filter holds this file. Its recorded copy counts as present, so it is never deleted, updated or renamed.
+                recorded = by_identity.get((scan.label, entry.identity), [])
+                display = entry.relpath if entry.relpath != entry.identity else ""
+                for held_target in recorded or [""]:
+                    produced.add(held_target)
+                    group.items.append(PlanItem(scan.label, entry.identity, held_target, "hold", entry.reason, display=display))
+                continue
             if entry.status == "skip":
                 group.items.append(PlanItem(scan.label, entry.identity, "", "skip", entry.reason, display=entry.relpath if entry.relpath != entry.identity else ""))
                 continue
@@ -316,7 +349,7 @@ def plan_pipeline(brain: Brain, pipeline: Pipeline, ps: PipelineState, *, now: f
                            pipeline.guard_min_files,
                            f"The source '{emptied[0].label}' returned 0 items, but this pipeline owns {owned} files from it. This may be a wrong "
                            "query or lost access, so nothing is deleted until you approve (in the UI or with --approve).")
-    return Plan(pipeline.name, groups, guard, owned_total, forgotten, sum(scan.warnings for scan in scans))
+    return Plan(pipeline.name, groups, guard, owned_total, forgotten, sum(scan.warnings for scan in scans), zero_match)
 
 
 @dataclass

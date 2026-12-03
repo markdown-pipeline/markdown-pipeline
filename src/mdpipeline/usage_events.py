@@ -6,7 +6,7 @@ text or an error message cannot pass, whatever the calling code passes in.
 
 Spec: marketing's taxonomy (docs/marketing/2026-10-07_source-filtering-usage-reporting-consultation.md §3.1-3.2 A-C, plus
 ``source_scope_edited`` from D), product's additions (docs/product/2026-10-07_first-release-scope-and-stories.md §6) and product's
-comment on MD-116. Filter events (§3.2 D) ship with the filter UI and team events with team features: neither is here.
+comment on MD-116. Filter events (§3.2 D) ship with the filter UI (MD-261 added them with the folder filters) and team events with team features.
 """
 from __future__ import annotations
 
@@ -121,7 +121,7 @@ AUTH_MODE = Enum(("login", "public"))                 # MD-236: how a Jira sourc
 TARGET_TYPE = Enum(("folder", "github"))
 ENTRY_POINT = Enum(("empty_state", "editor", "onboarding", "home", "activity", "view", "settings", "other"))
 AUTH_METHOD = Enum(("token", "oauth"))
-ERROR_CLASS = Enum(("auth", "rate_limit", "network", "guard_blocked", "target_write", "validation", "probe_rejected", "script_missing", "unknown"))
+ERROR_CLASS = Enum(("auth", "rate_limit", "network", "guard_blocked", "target_write", "validation", "probe_rejected", "script_missing", "vault_locked", "unknown"))
 UI_AREA = Enum(("home", "editor", "source", "target", "preview", "activity", "view", "settings", "onboarding", "page", "other"))
 SCRIPT = Enum(("browse", "firstrun", "other"))                                 # MD-217: which of the page's scripts did not load (a fixed list: no file names, paths or URLs)
 STEP = Enum(("consent", "choose_source", "authorize", "choose_scope", "choose_target", "preview", "first_sync", "connect_agent"))
@@ -163,6 +163,9 @@ FOLDER_METHOD = Enum(("browse", "typed", "recent"))
 BRANCH_METHOD = Enum(("picker", "typed"))
 TARGET = Enum(("directory", "github"))           # MD-152: where the first run writes (a kind, never a repository name)
 PICK_METHOD = Enum(("picker", "advanced_jql"))
+FILTER_TYPE = Enum(("settled", "new_only", "modified_after", "status", "status_category", "priority"))      # MD-261/262: which filter (a name from a fixed list, never its value)
+FILTER_MODE = Enum(("structured", "advanced"))
+FILTER_ENTRY = Enum(("first_setup", "later"))
 QUERY_FIELDS = EnumList(("status", "priority", "issuetype", "updated", "created", "labels", "component", "assignee", "project", "sprint", "custom"))
 
 
@@ -257,6 +260,19 @@ EVENTS: dict[str, Event] = {
                                   "pattern_count": Count(1000), "uses_order_by": Flag()},
                                  {"source_type": "jira", "auth_mode": "login", "recipe_id": "none", "kind": "jql", "fields_used": ["status", "updated"], "clause_count": 2,
                                   "pattern_count": 0, "uses_order_by": True}),
+    "filter_added": Event("MD-261, LQ-SF-1/2/3: do users narrow a source, with which kind of filter, and in first setup or later? Never a value, path, date or minute count",
+                          ("ui", "cli"), {"source_type": SOURCE_TYPE, "auth_mode": AUTH_MODE, "filter_type": FILTER_TYPE, "mode": FILTER_MODE, "entry_point": FILTER_ENTRY, "n_filters_bucket": BUCKET, "preset_used": Flag()},
+                          {"source_type": "folder", "auth_mode": "login", "filter_type": "settled", "mode": "structured", "entry_point": "later", "n_filters_bucket": "1-10", "preset_used": True},
+                          note="`n_filters_bucket` is how many filters the source has after the change, as a bucket. `preset_used` (MD-263, LQ-SF-2) is only sent by the app's editor: the filters started from a preset (yes) or from the pickers (no)."),
+    "filter_removed": Event("MD-261, LQ-SF-4: how soon and how often a filter is taken off again (the trust guardrail)",
+                            ("ui", "cli"), {"source_type": SOURCE_TYPE, "auth_mode": AUTH_MODE, "filter_type": FILTER_TYPE, "mode": FILTER_MODE, "entry_point": FILTER_ENTRY, "n_filters_bucket": BUCKET},
+                            {"source_type": "folder", "auth_mode": "login", "filter_type": "settled", "mode": "structured", "entry_point": "later", "n_filters_bucket": "0"}),
+    "filter_preview_viewed": Event("MD-261, D-SF-8: is the preview of a filter looked at before saving? Buckets only, never names",
+                                   ("ui", "cli"), {"source_type": SOURCE_TYPE, "auth_mode": AUTH_MODE, "matches_bucket": BUCKET, "held_bucket": BUCKET},
+                                   {"source_type": "folder", "auth_mode": "login", "matches_bucket": "11-100", "held_bucket": "1-10"},
+                                   note="`held_bucket` counts the files the filter keeps out or keeps as they are."),
+    "filter_saved_zero_match": Event("MD-261, LQ-SF-4: how often a filter that matches nothing is saved (is the preview understood?)",
+                                     ("ui", "cli"), {"source_type": SOURCE_TYPE, "auth_mode": AUTH_MODE}, {"source_type": "folder", "auth_mode": "login"}),
     "jira_project_pick": Event("Does the project picker cut the Jira step? (MD-141: method and a bucket, never a key, name or query)", ("ui",),
                                {"method": PICK_METHOD, "count_bucket": BUCKET}, {"method": "picker", "count_bucket": "1-10"}),
     "folder_pick": Event("Do people browse for a folder or type it? (MD-142: a method, never a path or folder name)", ("ui",),

@@ -53,6 +53,23 @@ def _row_summary(status: dict, pipeline: Pipeline) -> str:
     return f"{text} · {off} of {len(pipeline.sources)} sources off" if off and status["status"] not in ("error", "blocked") else text
 
 
+SIGN_IN_AGAIN, REPLACE_TOKEN = "Sign in again", "Replace token"
+
+
+def row_action(status: dict, pipeline: Pipeline) -> str | None:
+    """MD-255: the label of the in-place button on this pipeline's Needs-you card, when its problem has one (the row then says "Use {label} above").
+    The label is the card's own, letter for letter."""
+    last = status.get("last_run") or {}
+    if status["status"] != "error":
+        return None
+    if last.get("category") == "sign-in-expired" and (pipeline.destination or {}).get("auth") == "sign-in":
+        return SIGN_IN_AGAIN
+    jira_vault = {s.label for s in pipeline.sources if s.type == "jira" and str(s.options.get("token_ref", "")).startswith("vault:")}
+    if any(e.get("category") == "auth" and e.get("source") in jira_vault for e in last.get("errors") or []):
+        return REPLACE_TOKEN
+    return None
+
+
 def _row_summary_core(status: dict, pipeline: Pipeline) -> str:
     kind, last = status["status"], status["last_run"]
     clash = status.get("credential_conflict")
@@ -69,6 +86,8 @@ def _row_summary_core(status: dict, pipeline: Pipeline) -> str:
             guard.get("count", 0), guard.get("total", 0), guard.get("percent", 0))
         return f"would delete or overwrite {count} of {total} ({pct:g}%)"
     if kind == "error":
+        if row_action(status, pipeline) == SIGN_IN_AGAIN:                       # MD-255 (MM-203): the card above has the button; no terminal command here
+            return "Sign-in expired. Use Sign in again above."
         errors = (last or {}).get("errors") or []
         if not errors:
             return (last or {}).get("message") or "error"
@@ -178,6 +197,7 @@ def state_view(brain: Brain, now: float | None = None, running: tuple[str, ...] 
             "schedule": p.schedule,                                    # MD-121: the interval and when it last / next runs by itself
             "last_sync": s.get("last_sync"),
             "next_sync": s.get("next_sync"),
+            "row_action": row_action(s, p),                           # MD-255: the Needs-you card's button this row points to ("Use … above")
             "needs_signin": bool(last and last.get("category") == "sign-in-expired" and (p.destination or {}).get("auth") == "sign-in"),   # MD-137
             "sample": sample.is_sample(p),                             # MD-124: the bundled sample is labelled on every screen
             "last_changes": changes.row_view(brain, p.name),           # MD-122: "3 new · 5 changed · 1 deleted" and the items behind it
@@ -264,6 +284,14 @@ def set_background_view(enabled: object, brain: Brain | None = None) -> dict:
     else:
         scheduler.turn_off_background()
     return background_view(brain)
+
+
+def restart_background_view(brain: Brain | None = None) -> dict:
+    """MD-255: "Restart it" in Settings: the same path as `mdpipeline schedule background restart`."""
+    from . import background
+
+    result = background.restart()
+    return {**background_view(brain), "result": result}
 
 
 def _with_announcement(view: dict, results) -> dict:

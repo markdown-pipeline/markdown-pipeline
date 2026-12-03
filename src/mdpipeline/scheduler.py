@@ -41,19 +41,53 @@ def vault_opens() -> bool:
     return True
 
 
+def installed_version() -> str:
+    from . import __version__
+
+    return __version__
+
+
+def _version_changed(brain: Brain, current: str) -> bool:
+    """MD-176: the installed version differs from the one that last planned this brain's waiting syncs (nothing recorded counts as changed)."""
+    return (SchedulerStore().read()["runtime"].get(str(brain.root)) or {}).get("planned_version") != current
+
+
+def _record_planned_version(brain: Brain, current: str) -> None:
+    with SchedulerStore().update() as data:
+        data["runtime"].setdefault(str(brain.root), {})["planned_version"] = current
+
+
 def run_due(brain: Brain, *, now: float | None = None) -> list[SyncResult]:
-    """Sync every pipeline that is due at ``now``, once each. Returns the results (empty when nothing was due)."""
+    """Sync every pipeline that is due at ``now``, once each. Returns the results (empty when nothing was due).
+
+    MD-176: on the first tick after the installed version changes, a pipeline that waits for approval is planned again by the new version. That
+    is an ordinary scheduled run, never an approval: a plan that still needs approval is replaced (nothing is written or deleted), and one that
+    does not leaves the waiting state with the new result in the log. Under the same version a waiting pipeline is left alone."""
     now = time.time() if now is None else now
     config = load_config(brain)
     results: list[SyncResult] = []
+    waited = False
+    current = installed_version()
+    upgraded = _version_changed(brain, current)
     for pipeline in config.pipelines:
         runs = _meaningful_runs(brain, pipeline.name)
         last = parse_ts(runs[-1]["ts"]) if runs else None
         if runs and runs[-1]["result"] == WAITING:
+            if upgraded:
+                if not waited:              # MD-193: the same bounded wait for the desktop keychain as for a due run
+                    waited = True
+                    vault.wait_for_keychain()
+                results.append(sync_pipeline(brain, pipeline.name, trigger="schedule", config=config))
             continue
         locked_before = bool(runs) and locked_vault_run(runs[-1])
-        if is_due(pipeline, last, now) or (locked_before and vault_opens()):       # MD-161: unlocked since the last try: do not wait out the hour
+        due = is_due(pipeline, last, now)
+        if due and not waited:          # MD-193: the first tick after sign-in can come before the desktop keychain is unlocked: wait for it (bounded), once per tick
+            waited = True
+            vault.wait_for_keychain()
+        if due or (locked_before and vault_opens()):       # MD-161: unlocked since the last try: do not wait out the hour
             results.append(sync_pipeline(brain, pipeline.name, trigger="schedule", config=config))
+    if upgraded:
+        _record_planned_version(brain, current)
     return results
 
 

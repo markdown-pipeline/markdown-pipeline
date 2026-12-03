@@ -7,13 +7,29 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-from . import sample, winpaths
+from . import drivecheck, sample, winpaths
 
-DEFAULT_JQL = "updated >= -90d ORDER BY updated DESC"
+DEFAULT_DAYS = 90
 DEFAULT_ROOT = "~/markdown-pipeline"
 JIRA_TOKEN_PAGE = "https://id.atlassian.com/manage-profile/security/api-tokens"      # a link the person opens; the page itself loads nothing external
+
+
+def today_utc() -> date:
+    return datetime.now(timezone.utc).date()
+
+
+def pinned_window(days: int) -> str:
+    """``updated >= "yyyy-MM-dd"``: the last ``days`` days counted from today (UTC), fixed at the save (MD-253).
+
+    A rolling ``-30d`` would drop an issue nobody touches for 30 days out of scope, and a sync deletes what left the scope."""
+    return f'updated >= "{(today_utc() - timedelta(days=days)).isoformat()}"'
+
+
+def default_jql() -> str:
+    return f"{pinned_window(DEFAULT_DAYS)} ORDER BY updated DESC"
 
 
 def _slug(text: str) -> str:
@@ -47,7 +63,7 @@ def normalise_site(text: str) -> str:
 def _jira_draft(body: dict) -> tuple[str, dict]:
     site = normalise_site(str(body.get("site", "")))
     label = (urlsplit(site).hostname or "jira").removesuffix(".atlassian.net") + "-jira"
-    source = {"type": "jira", "label": "jira", "site": site, "jql": str(body.get("jql") or "").strip() or DEFAULT_JQL,
+    source = {"type": "jira", "label": "jira", "site": site, "jql": str(body.get("jql") or "").strip() or default_jql(),
               "email": str(body.get("email", "")).strip(), "token": str(body.get("token", "")), "pending": body.get("pending")}
     return label, source
 
@@ -112,8 +128,7 @@ def _example(draft: dict, kind: str, first_source: str) -> dict | None:
     return None
 
 
-def can_create(path: str) -> str:
-    """"" when the folder exists or can be created under an existing, writable parent; otherwise the reason in plain words."""
+def _probe(path: str) -> str:
     probe = os.path.abspath(path)
     while not os.path.lexists(probe):
         probe = os.path.dirname(probe)
@@ -124,6 +139,16 @@ def can_create(path: str) -> str:
     return ""
 
 
+def can_create(path: str) -> str:
+    """"" when the folder exists or can be created under an existing, writable parent; otherwise the reason in plain words.
+
+    MD-227: a drive with no disk answers within a few seconds ("The drive D: isn't ready") instead of hanging."""
+    try:
+        return drivecheck.bounded(path, _probe, path)
+    except drivecheck.DriveNotReady as exc:
+        return exc.message
+
+
 def dest_check(body: dict) -> dict:
     """MD-159: the suggested folder for this source and whether the typed one (or the suggestion) can be used. Nothing is written."""
     draft = build_draft({**body, "dest": "", "target": "directory"})
@@ -131,7 +156,11 @@ def dest_check(body: dict) -> dict:
     typed = str(body.get("dest") or "").strip()
     path = winpaths.canonical(typed or suggested) if winpaths.is_windows() else os.path.abspath(os.path.expanduser(typed or suggested))
     reason = can_create(path)
-    return {"ok": not reason, "suggested": suggested, "path": path, "exists": os.path.isdir(path), "reason": reason}
+    try:
+        exists = False if "isn't ready" in reason else drivecheck.bounded(path, os.path.isdir, path)
+    except drivecheck.DriveNotReady:
+        exists = False
+    return {"ok": not reason, "suggested": suggested, "path": path, "exists": exists, "reason": reason}
 
 
 def _steps(body: dict) -> tuple[str, str]:
@@ -165,6 +194,10 @@ def _review(brain, body: dict) -> dict:
     kind = "jira" if body.get("source") == "jira" else "folder"
     github = draft["destination"]["type"] == "github"
     dest = "" if github else draft["destination"]["path"]
+    if dest:                                     # MD-227: a drive with no disk is answered in seconds, never waited on
+        problem = can_create(dest)
+        if "isn't ready" in problem:
+            return {"ok": False, "errors": [{"field": "destination", "message": problem}]}
     if github:                                   # MD-152: the repository is read with the held sign-in; nothing is committed by a review
         result = preview(brain, {"draft": draft, "shallow": True})
         problem = result.get("target_error") or ({"message": "Sign in with GitHub first, then choose a repository."} if result.get("target_pending") else None)

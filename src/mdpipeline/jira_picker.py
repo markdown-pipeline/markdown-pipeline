@@ -11,7 +11,7 @@ import re
 
 from . import usage_hooks
 from .credentials import CredentialError, resolve_token
-from .firstrun import HELP_PATH, _failure, normalise_site
+from .firstrun import HELP_PATH, _failure, normalise_site, pinned_window
 from .jira_api import JiraApi
 from .sources import SourceError
 from .targetsetup import hold_token
@@ -26,9 +26,10 @@ WINDOWS = (30, 90, None)          # MD-159: the time window of the first run's P
 
 
 def build_jql(keys: list[str], days: int | None = None, window: bool = False) -> str:
-    """``project in (A, B) AND updated >= -30d ORDER BY updated DESC``. A key is never escaped into the text: one that is not a Jira key is refused.
+    """``project in (A, B) AND updated >= "2026-10-23" ORDER BY updated DESC``. A key is never escaped into the text: one that is not a Jira key is refused.
 
-    ``window=True`` (MD-159): the time window is part of the question (``days`` 30, 90 or None for all time) and no project means every project."""
+    ``window=True`` (MD-159): the time window is part of the question (``days`` 30, 90 or None for all time) and no project means every project.
+    The window is pinned to today's date (MD-253), not rolling."""
     clean = sorted({str(k) for k in keys})
     if not clean and not window:
         raise ValueError("Pick at least one project.")
@@ -37,7 +38,7 @@ def build_jql(keys: list[str], days: int | None = None, window: bool = False) ->
             raise ValueError("That is not a Jira project key.")
     if window and days not in WINDOWS:
         raise ValueError("Choose the last 30 days, the last 90 days or all time.")
-    parts = ([f"project in ({', '.join(clean)})"] if clean else []) + ([f"updated >= -{days}d"] if window and days else [])
+    parts = ([f"project in ({', '.join(clean)})"] if clean else []) + ([pinned_window(days)] if window and days else [])
     return " AND ".join(parts) + (" " if parts else "") + ORDER
 
 
